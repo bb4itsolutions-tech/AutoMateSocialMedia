@@ -1,0 +1,41 @@
+# Python / Backend
+backend/.venv/
+backend/__pycache__/
+**/__pycache__/
+*.py[cod]
+backend/.env
+backend/tokens/
+backend/data/
+backend/videos/
+*.db
+*.sqlite
+*.sqlite3
+
+# Node / Frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.env*.local
+*.tsbuildinfo
+npm-debug.log*
+
+# OS / Misc
+.DS_Store
+Thumbs.db
+*.log
+
+# Never push videos, audio, or secrets
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.mp3
+*.wav
+*.m4a
+.env
+.env.*
+!.env.example
+!backend/.env.example
+client_secret*.json
+*credentials*.json

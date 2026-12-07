@@ -1,0 +1,447 @@
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
+  const headers: Record<string, string> = isFormData
+    ? { ...(init?.headers as Record<string, string> | undefined) }
+    : {
+        "Content-Type": "application/json",
+        ...(init?.headers as Record<string, string> | undefined),
+      };
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const data = await res.json();
+      msg = data?.detail || data?.message || msg;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  if (res.status === 204) return undefined as T;
+  return res.json() as Promise<T>;
+}
+
+export interface Job {
+  id: string;
+  instagram_url: string;
+  status: string;
+  progress?: number;
+  error_message?: string | null;
+  video_path?: string | null;
+  thumbnail_path?: string | null;
+  provider_used?: string | null;
+  metadata?: {
+    ai_title?: string | null;
+    ai_description?: string | null;
+    ai_tags?: string | null;
+    final_title?: string | null;
+    final_description?: string | null;
+    final_tags?: string | null;
+    ig_caption?: string | null;
+    ig_username?: string | null;
+  } | null;
+  youtube_result?: {
+    youtube_id?: string | null;
+    youtube_url?: string | null;
+  } | null;
+  ai_title?: string | null;
+  ai_description?: string | null;
+  ai_tags?: string[] | null;
+  youtube_id?: string | null;
+  youtube_url?: string | null;
+  created_at: string;
+}
+
+export interface LibraryItem {
+  id: string;
+  platform?: string;
+  folder?: string;
+  source?: string;
+  title?: string;
+  ig_caption?: string;
+  video_path?: string;
+  media_url?: string;
+  thumbnail_url?: string;
+  filename?: string;
+  part_number?: number | null;
+  safety_status?: string;
+  safety_reason?: string;
+  uploaded_to_youtube?: boolean;
+  youtube_url?: string | null;
+  created_at?: string;
+}
+
+export interface ScheduleItem {
+  id: string;
+  library_item_id: string;
+  platform: "instagram" | "youtube";
+  status: "scheduled" | "editing" | "uploading" | "uploaded_scheduled" | "failed" | "blocked_review";
+  publish_at_iso?: string;
+  publish_at_local?: string;
+  uploaded_at_local?: string;
+  runner_mode?: string;
+  title?: string;
+  youtube_id?: string;
+  youtube_url?: string;
+  error?: string | null;
+  part_number?: number | null;
+}
+
+export interface SchedulerStatus {
+  config: Record<string, any>;
+  youtube_connected: boolean;
+  uploads_today: number;
+  ig_uploads_today: number;
+  yt_uploads_today: number;
+  daily_limit: number;
+  ig_daily_limit: number;
+  yt_daily_limit: number;
+  ig_units_used: number;
+  ig_units_limit: number;
+  ig_units_left: number;
+  ig_extra_uploads_possible: number;
+  yt_units_used: number;
+  yt_units_limit: number;
+  yt_units_left: number;
+  yt_extra_uploads_possible: number;
+  pending_count: number;
+  completed_count: number;
+  failed_count: number;
+  library_active_count?: number;
+  runner_mode?: string;
+  activity?: Record<string, any>;
+}
+
+export interface LabReferenceLearning {
+  id: string;
+  url: string;
+  title: string;
+  analyzed_at: string;
+  hook_technique: string;
+  editing_pacing: string;
+  effects_detected: string[];
+  caption_style: string;
+  color_grade: string;
+  voice_style: string;
+  music_mood: string;
+  takeaway: string;
+  code_upgrade_idea?: string;
+}
+
+export interface LabStagedRules {
+  drop_effects: string[];
+  boost_effects: string[];
+  preferred_vibe: string;
+  preferred_caption_style: string;
+  notes: string[];
+  tested_count: number;
+  promoted_at: string | null;
+}
+
+export interface LabTestRender {
+  id: string;
+  filename: string;
+  media_url: string;
+  source_name: string;
+  effects_used: string[];
+  caption_style: string;
+  created_at: string;
+}
+
+export interface DramaLine {
+  speaker: string;
+  voice_profile: "cute_female" | "warm_female" | "male";
+  emotion: string;
+  text: string;
+  caption_text: string;
+  pause_after_sec: number;
+}
+
+export interface DramaRender {
+  id: string;
+  title: string;
+  filename: string;
+  output_path: string;
+  media_url: string;
+  language: string;
+  music_mood: string;
+  duration_sec: number;
+  voices_used: string[];
+  created_at: string;
+  queued_to_yt: boolean;
+}
+
+export interface LabState {
+  auto_apply_to_autopilot: boolean;
+  staged_rules: LabStagedRules;
+  reference_learnings: LabReferenceLearning[];
+  test_renders: LabTestRender[];
+  drama_output_dir: string;
+  drama_renders: DramaRender[];
+  available_effects: string[];
+  available_caption_styles: string[];
+  daily_playbook: {
+    winning_patterns?: string[];
+    avoid_patterns?: string[];
+    next_experiments?: string[];
+    updated_at?: string;
+  };
+}
+
+// Jobs & Dashboard
+export const getJobs = () => request<Job[]>("/api/jobs");
+export const createJob = (instagram_url: string) =>
+  request<Job>("/api/jobs", { method: "POST", body: JSON.stringify({ instagram_url }) });
+export const confirmJob = (
+  jobId: string,
+  payload: { title: string; description: string; tags: string[]; privacy_status?: string; channel?: string }
+) => request<Job>(`/api/jobs/${encodeURIComponent(jobId)}/confirm`, { method: "PUT", body: JSON.stringify(payload) });
+export const deleteJob = (jobId: string) =>
+  request<void>(`/api/jobs/${encodeURIComponent(jobId)}`, { method: "DELETE" });
+
+// Learning
+export const getLearningSummary = () => request<Record<string, any>>("/api/learning/summary");
+export const runDailyLearning = () => request<Record<string, any>>("/api/learning/daily", { method: "POST" });
+
+// Library & Scheduler
+export const getLibrary = () => request<LibraryItem[]>("/api/library");
+export const downloadToLibrary = (url: string, account?: string) =>
+  request("/api/library/download", { method: "POST", body: JSON.stringify({ urls: [url], account: account || null }) });
+export const downloadBatchToLibrary = (urls: string[], account?: string) =>
+  request("/api/library/download", { method: "POST", body: JSON.stringify({ urls, account: account || null }) });
+export const getLibraryAccounts = () => request<string[]>("/api/library/accounts");
+export const sendLibraryToJob = (itemId: string) =>
+  request<Job>(`/api/library/${encodeURIComponent(itemId)}/to-job`, { method: "POST" });
+export const uploadLibraryNow = (itemId: string) =>
+  request(`/api/library/${encodeURIComponent(itemId)}/upload-now`, { method: "POST" });
+export const safetyCheckLibraryItem = (itemId: string) =>
+  request(`/api/library/${encodeURIComponent(itemId)}/safety-check`, { method: "POST" });
+export const cancelScheduledItem = (schedId: string) =>
+  request(`/api/library/schedule/${encodeURIComponent(schedId)}`, { method: "DELETE" });
+export const scrapeAccountVideos = (account: string, limit = 24) =>
+  request<{ account: string; videos: any[] }>("/api/accounts/videos", {
+    method: "POST",
+    body: JSON.stringify({ account, limit }),
+  });
+export const browseYouTubeVideos = (channel: string, content_type: "shorts" | "videos" | "all" | "playlist" = "shorts", limit = 24) =>
+  request<{ channel: string; videos: any[] }>("/api/accounts/youtube-videos", {
+    method: "POST",
+    body: JSON.stringify({ channel, content_type, limit }),
+  });
+export const uploadLocalToLibrary = (file: File, platform: "instagram" | "youtube" = "instagram") => {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("platform", platform);
+  return request("/api/library/upload-file", { method: "POST", body: fd });
+};
+export const deleteLibraryItem = (itemId: string) =>
+  request(`/api/library/${encodeURIComponent(itemId)}`, { method: "DELETE" });
+export const archiveLibraryItem = (itemId: string) =>
+  request<{ archived: string }>(`/api/library/${encodeURIComponent(itemId)}/archive`, { method: "POST" });
+export const activateLibraryItem = (itemId: string) =>
+  request<{ activated: string; added_to_queue: number }>(`/api/library/${encodeURIComponent(itemId)}/activate`, { method: "POST" });
+export const getSchedulerStatus = () => request<SchedulerStatus>("/api/library/schedule/status");
+export const getScheduleQueue = () => request<ScheduleItem[]>("/api/library/schedule");
+export const updateSchedulerConfig = (updates: Record<string, any>) =>
+  request("/api/library/schedule/config", { method: "PUT", body: JSON.stringify(updates) });
+export const runSchedulerNow = () => request("/api/library/schedule/run-now", { method: "POST" });
+export const stopScheduler = (platform?: string) =>
+  request("/api/library/schedule/stop", { method: "POST", body: JSON.stringify({ platform: platform || null }) });
+export const sortWaitingParts = (platform: string = "youtube") =>
+  request("/api/library/schedule/sort-parts", { method: "POST", body: JSON.stringify({ platform }) });
+export const rescheduleItem = (schedId: string, new_publish_at_local: string) =>
+  request(`/api/library/schedule/${encodeURIComponent(schedId)}/reschedule`, {
+    method: "POST",
+    body: JSON.stringify({ new_publish_at_local }),
+  });
+export const moveScheduledItem = (schedId: string, direction: "up" | "down") =>
+  request(`/api/library/schedule/${encodeURIComponent(schedId)}/move`, {
+    method: "POST",
+    body: JSON.stringify({ direction }),
+  });
+export const retryScheduledItem = (schedId: string) =>
+  request(`/api/library/schedule/${encodeURIComponent(schedId)}/retry`, { method: "POST" });
+export const runScheduledItemNow = (schedId: string) =>
+  request(`/api/library/schedule/${encodeURIComponent(schedId)}/run-now`, { method: "POST" });
+export const safetyDecision = (itemId: string, decision: "approve" | "reject") =>
+  request(`/api/library/${encodeURIComponent(itemId)}/safety-decision`, {
+    method: "POST",
+    body: JSON.stringify({ approved: decision === "approve" }),
+  });
+
+// Settings & YouTube
+export const getSettings = () => request<Record<string, any>>("/api/settings");
+export const updateSettings = (payload: Record<string, any>) =>
+  request<Record<string, any>>("/api/settings", { method: "PUT", body: JSON.stringify(payload) });
+export const getYouTubeStatus = (channel?: string) =>
+  request<Record<string, any>>(`/api/youtube/status${channel ? `?channel=${encodeURIComponent(channel)}` : ""}`);
+export const disconnectYouTube = (channel?: string) =>
+  request<void>(`/api/youtube/disconnect${channel ? `?channel=${encodeURIComponent(channel)}` : ""}`, {
+    method: "DELETE",
+  });
+
+// Lab
+export const getLabState = () => request<LabState>("/api/lab/state");
+export const syncDailyIntoLab = () => request<LabState>("/api/lab/sync-daily", { method: "POST" });
+export const updateLabRules = (payload: {
+  auto_apply_to_autopilot?: boolean;
+  drop_effects?: string[];
+  boost_effects?: string[];
+  preferred_vibe?: string;
+  preferred_caption_style?: string;
+  drama_output_dir?: string;
+  notes?: string[];
+}) => request<LabState>("/api/lab/rules", { method: "POST", body: JSON.stringify(payload) });
+export const analyzeLabReferenceUrl = (url: string, applyToLabRules = true) =>
+  request<{ entry: LabReferenceLearning; state: LabState }>("/api/lab/analyze-url", {
+    method: "POST",
+    body: JSON.stringify({ url, apply_to_lab_rules: applyToLabRules }),
+  });
+export const runLabTestRender = (videoPath?: string) =>
+  request<{ render: LabTestRender; state: LabState }>("/api/lab/test-render", {
+    method: "POST",
+    body: JSON.stringify({ video_path: videoPath || null }),
+  });
+export const generateDramaScript = (payload: {
+  topic: string;
+  language: "telugu" | "hindi" | "english";
+  duration_sec: number;
+}) =>
+  request<{ title: string; music_mood: string; language: string; lines: DramaLine[] }>("/api/lab/drama/script", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+export const renderDramaMovie = (payload: {
+  title: string;
+  lines: DramaLine[];
+  language: "telugu" | "hindi" | "english";
+  music_mood: string;
+  source_video_path?: string;
+  output_dir?: string;
+}) => request<{ drama: DramaRender; state: LabState }>("/api/lab/drama/render", { method: "POST", body: JSON.stringify(payload) });
+export const queueDramaToYouTube = (dramaId: string) =>
+  request<{ queued: boolean; added_to_queue: number; drama: DramaRender; state: LabState }>("/api/lab/drama/queue-yt", {
+    method: "POST",
+    body: JSON.stringify({ drama_id: dramaId }),
+  });
+
+export const getProviders = () => request<Array<{ provider: string; daily_limit: number; used_today: number }>>("/api/providers");
+export const previewEditLibraryItem = (itemId: string) =>
+  request<{ item_id: string; preview_url: string }>(`/api/library/${encodeURIComponent(itemId)}/preview-edit`, { method: "POST" });
+export const aiEditJob = (jobId: string, payload: { vibe?: string; generate_thumbnail?: boolean; hook_text_override?: string }) =>
+  request<Job>(`/api/jobs/${encodeURIComponent(jobId)}/ai-edit`, { method: "POST", body: JSON.stringify(payload) });
+export const captionsJob = (jobId: string, payload: { caption_mode?: string; caption_style?: string }) =>
+  request<Job>(`/api/jobs/${encodeURIComponent(jobId)}/captions`, { method: "POST", body: JSON.stringify(payload) });
+export const subscribeCtaJob = (jobId: string, subscribe_text = "Subscribe for more") =>
+  request<Job>(`/api/jobs/${encodeURIComponent(jobId)}/subscribe-cta`, { method: "POST", body: JSON.stringify({ subscribe_text }) });
+export const overlayJob = (jobId: string, payload: { text: string; position?: "top" | "center" | "bottom"; style?: "dark" | "light" | "gradient"; font_size?: number }) =>
+  request<Job>(`/api/jobs/${encodeURIComponent(jobId)}/overlay`, { method: "POST", body: JSON.stringify(payload) });
+export const suggestHookJob = (jobId: string) =>
+  request<{ hook_text: string }>(`/api/jobs/${encodeURIComponent(jobId)}/suggest-hook`, { method: "POST" });
+export const batchCreateJobs = (urls: string[]) =>
+  request<Job[]>("/api/jobs/batch", { method: "POST", body: JSON.stringify({ urls }) });
+export const stopJob = (jobId: string) =>
+  request<Job>(`/api/jobs/${encodeURIComponent(jobId)}/stop`, { method: "POST" });
+export const reopenJob = (jobId: string) =>
+  request<Job>(`/api/jobs/${encodeURIComponent(jobId)}/reopen`, { method: "POST" });
+export const narrateScriptJob = (
+  jobId: string,
+  payload: { language?: string; caption_script?: string; tone?: string }
+) =>
+  request<{
+    hook_headline?: string;
+    series_context?: string;
+    suggested_voice_profile?: string;
+    music_mood?: string;
+    music_bpm?: number;
+    thumbnail_timestamp?: number;
+    duration?: number;
+    model?: string;
+    api_key_label?: string;
+    beats: Array<{
+      beat: number;
+      start_sec: number;
+      end_sec: number;
+      speaker: string;
+      characters?: string;
+      emotion?: string;
+      visual?: string;
+      narration: string;
+      caption_text: string;
+    }>;
+  }>(`/api/jobs/${encodeURIComponent(jobId)}/narrate-script`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+export const narrateJob = (
+  jobId: string,
+  payload: {
+    language?: string;
+    caption_script?: string;
+    tone?: string;
+    voice_profile?: string;
+    include_captions?: boolean;
+    clean_2d_hook?: boolean;
+    show_progress_bar?: boolean;
+    include_subscribe_cta?: boolean;
+    subscribe_text?: string;
+    hook_headline?: string;
+    series_context?: string;
+    music_mood?: string;
+    music_bpm?: number;
+    thumbnail_timestamp?: number;
+    custom_beats?: any[];
+  }
+) => request<any>(`/api/jobs/${encodeURIComponent(jobId)}/narrate`, { method: "POST", body: JSON.stringify(payload) });
+export const speedJob = (jobId: string, speed: number) =>
+  request<Job>(`/api/jobs/${encodeURIComponent(jobId)}/speed`, { method: "POST", body: JSON.stringify({ speed }) });
+export const regenerateJobMetadata = (jobId: string, narration_language?: string) =>
+  request<{ job: Job; hook_text?: string }>(`/api/jobs/${encodeURIComponent(jobId)}/regenerate-metadata`, {
+    method: "POST",
+    body: JSON.stringify({ narration_language: narration_language || null }),
+  });
+export const syncLearningStats = () =>
+  request<Record<string, any>>("/api/learning/sync", { method: "POST" });
+export const researchNiche = (niche: string) =>
+  request<Record<string, any>>("/api/learning/niche", { method: "POST", body: JSON.stringify({ niche }) });
+
+export interface GeminiQuotaSlot {
+  slot: string;
+  label: string;
+  configured: boolean;
+  enabled: boolean;
+  masked: string;
+  tts_25_used: number;
+  tts_25_limit: number;
+  tts_25_remaining?: number;
+  tts_25_exhausted: boolean;
+  tts_total_today: number;
+  script_calls_today: number;
+  exhausted_models: string[];
+  cooldown_sec: number;
+}
+
+export interface GeminiQuotaStatus {
+  date: string;
+  gemini_enabled: boolean;
+  slots: GeminiQuotaSlot[];
+  last_active: {
+    slot: string;
+    label: string;
+    model: string;
+    kind: string;
+    at: string;
+  } | null;
+}
+
+export const getGeminiQuota = () =>
+  request<GeminiQuotaStatus>("/api/settings/gemini-quota");

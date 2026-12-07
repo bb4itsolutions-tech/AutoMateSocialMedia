@@ -1,0 +1,207 @@
+"use client";
+
+import * as React from "react";
+import { Save, Youtube, Unlink } from "lucide-react";
+import { API_BASE, disconnectYouTube, getSettings, getYouTubeStatus, updateSettings } from "@/lib/api";
+import { useToast } from "@/hooks/use-toast";
+
+export default function SettingsPage() {
+  const { toast } = useToast();
+  const [settings, setSettings] = React.useState<Record<string, any>>({});
+  const [ytIg, setYtIg] = React.useState<Record<string, any> | null>(null);
+  const [yt2d, setYt2d] = React.useState<Record<string, any> | null>(null);
+  const [saving, setSaving] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    try {
+      const [s, c1, c2] = await Promise.all([
+        getSettings(),
+        getYouTubeStatus("ig").catch(() => null),
+        getYouTubeStatus("youtube_2d").catch(() => null),
+      ]);
+      setSettings(s);
+      setYtIg(c1);
+      setYt2d(c2);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  React.useEffect(() => {
+    load();
+  }, [load]);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await updateSettings(settings);
+      toast({ title: "Settings saved" });
+      load();
+    } catch (err) {
+      toast({ title: "Save failed", description: err instanceof Error ? err.message : "Error", variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="glass-card rounded-3xl p-6">
+        <h1 className="text-2xl font-bold text-white">Settings, Channels &amp; Providers</h1>
+        <p className="text-sm text-slate-400">Connect both YouTube OAuth channels, manage Gemini multi-key rotation, AI providers, and downloaders.</p>
+      </div>
+
+      {/* YouTube Channel Connections */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {[
+          { key: "ig", label: "Channel 1 (Instagram Reels)", status: ytIg },
+          { key: "youtube_2d", label: "Channel 2 (YouTube 2D Studio)", status: yt2d },
+        ].map((ch) => (
+          <div key={ch.key} className="glass-card rounded-3xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-semibold text-white flex items-center gap-2">
+                <Youtube className="h-4 w-4 text-red-400" /> {ch.label}
+              </div>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  ch.status?.connected ? "bg-emerald-500/20 text-emerald-300" : "bg-amber-500/20 text-amber-300"
+                }`}
+              >
+                {ch.status?.connected ? ch.status.channel_title || "Connected" : "Not Connected"}
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <a
+                href={`${API_BASE}/api/youtube/auth?channel=${ch.key}`}
+                className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-slate-200"
+              >
+                {ch.status?.connected ? "Reconnect OAuth" : "Connect YouTube"}
+              </a>
+              {ch.status?.connected && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await disconnectYouTube(ch.key);
+                    toast({ title: `Disconnected ${ch.label}` });
+                    load();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-4 py-2 text-xs font-semibold text-rose-200"
+                >
+                  <Unlink className="h-3.5 w-3.5" /> Disconnect
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <form onSubmit={handleSave} className="space-y-5">
+        {/* Gemini Multi-Key Pool */}
+        <div className="glass-card rounded-3xl p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold text-white">Gemini AI &amp; Multi-Key Pool</h2>
+            <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={Boolean(settings.gemini_enabled ?? true)}
+                onChange={(e) => setSettings({ ...settings, gemini_enabled: e.target.checked })}
+              />
+              Gemini Enabled
+            </label>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              { field: "gemini_api_key", toggle: "gemini_api_key_1_enabled", label: "Gemini API Key 1" },
+              { field: "gemini_api_key_2", toggle: "gemini_api_key_2_enabled", label: "Gemini API Key 2" },
+              { field: "gemini_api_key_3", toggle: "gemini_api_key_3_enabled", label: "Gemini API Key 3" },
+            ].map((k) => (
+              <div key={k.field} className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-slate-300">
+                  <span>{k.label}</span>
+                  <label className="inline-flex items-center gap-1 text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings[k.toggle] ?? true)}
+                      onChange={(e) => setSettings({ ...settings, [k.toggle]: e.target.checked })}
+                    />
+                    Active
+                  </label>
+                </div>
+                <input
+                  type="password"
+                  value={settings[k.field] || ""}
+                  onChange={(e) => setSettings({ ...settings, [k.field]: e.target.value })}
+                  className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white"
+                />
+              </div>
+            ))}
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-300">Extra Gemini Keys (comma-separated)</span>
+              <input
+                type="password"
+                value={settings.gemini_api_keys || ""}
+                onChange={(e) => setSettings({ ...settings, gemini_api_keys: e.target.value })}
+                className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Fallback AI Providers & Downloaders */}
+        <div className="glass-card rounded-3xl p-6 space-y-4">
+          <h2 className="text-base font-semibold text-white">AI Providers, Downloaders &amp; OAuth Credentials</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-300">Metadata AI Provider</span>
+              <select
+                value={settings.metadata_ai_provider || "auto"}
+                onChange={(e) => setSettings({ ...settings, metadata_ai_provider: e.target.value })}
+                className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white"
+              >
+                <option value="auto">Auto (Gemini → Groq → OpenRouter)</option>
+                <option value="gemini">Gemini</option>
+                <option value="groq">Groq</option>
+                <option value="openrouter">OpenRouter</option>
+                <option value="xai">xAI</option>
+                <option value="ollama">Ollama (Local)</option>
+              </select>
+            </label>
+            {[
+              { field: "groq_api_key", label: "Groq API Key", type: "password" },
+              { field: "openrouter_api_key", label: "OpenRouter API Key", type: "password" },
+              { field: "xai_api_key", label: "xAI API Key", type: "password" },
+              { field: "ollama_base_url", label: "Ollama Base URL", type: "text" },
+              { field: "ollama_model", label: "Ollama Model", type: "text" },
+              { field: "apify_api_token", label: "Apify API Token", type: "password" },
+              { field: "brightdata_api_token", label: "BrightData API Token", type: "password" },
+              { field: "instagram_session_id", label: "Instagram Session ID", type: "password" },
+              { field: "fastdl_mcp_endpoint", label: "FastDL MCP Endpoint", type: "text" },
+              { field: "youtube_client_id", label: "YouTube Client ID (Ch 1)", type: "text" },
+              { field: "youtube_client_secret", label: "YouTube Client Secret (Ch 1)", type: "password" },
+              { field: "youtube_client_id_2", label: "YouTube Client ID 2 (Ch 2)", type: "text" },
+              { field: "youtube_client_secret_2", label: "YouTube Client Secret 2 (Ch 2)", type: "password" },
+            ].map((item) => (
+              <label key={item.field} className="block space-y-1.5">
+                <span className="text-xs font-medium text-slate-300">{item.label}</span>
+                <input
+                  type={item.type}
+                  value={settings[item.field] || ""}
+                  onChange={(e) => setSettings({ ...settings, [item.field]: e.target.value })}
+                  className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white"
+                />
+              </label>
+            ))}
+          </div>
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2 text-xs font-semibold text-slate-950 hover:bg-slate-200"
+          >
+            <Save className="h-3.5 w-3.5" /> {saving ? "Saving..." : "Save All Settings"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
