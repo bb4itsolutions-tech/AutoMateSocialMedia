@@ -90,6 +90,11 @@ class LabVoiceRequest(BaseModel):
     pitch: int = 0
     volume_db: float = 0.0
     cuteness: int = 0
+    allow_edge_fallback: bool = True
+    language: str = "telugu"
+    target_duration_sec: float = 0.0
+    auto_fit_to_video: bool = False
+    beats: Optional[list[dict[str, Any]]] = None
 
 
 class YouTubeDownloadVideoRequest(BaseModel):
@@ -255,6 +260,11 @@ async def lab_voice_generate(payload: LabVoiceRequest) -> dict[str, Any]:
             pitch=payload.pitch,
             volume_db=payload.volume_db,
             cuteness=payload.cuteness,
+            allow_edge_fallback=payload.allow_edge_fallback,
+            language=payload.language,
+            target_duration_sec=payload.target_duration_sec,
+            auto_fit_to_video=payload.auto_fit_to_video,
+            beats=payload.beats,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -270,10 +280,14 @@ async def lab_youtube_upload_video(file: UploadFile = File(...)) -> dict[str, An
         out_path = _lab_previews_dir() / out_name
         with out_path.open("wb") as f:
             shutil.copyfileobj(file.file, f)
+        from app.services.narrator import probe_video_info
+
+        v_info = probe_video_info(str(out_path))
         return {
             "video_path": str(out_path),
             "video_url": f"/api/lab/media/preview/{out_name}",
             "filename": file.filename or out_name,
+            "duration_sec": round(float(v_info.get("duration") or 0.0), 2),
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc

@@ -177,8 +177,8 @@ def update_app_settings(payload: AppSettingsPayload) -> dict:
 
 
 @router.get("/gemini-quota")
-def get_gemini_quota():
+def get_gemini_quota(clear_cooldowns: bool = False):
     """Return live daily per-key Gemini TTS & script usage plus last active key/model."""
     from app.services.gemini_pool import get_gemini_quota_status
 
-    return get_gemini_quota_status()
+    return get_gemini_quota_status(clear_cooldowns=clear_cooldowns)

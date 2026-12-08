@@ -42,6 +42,7 @@ import {
   type GeminiQuotaStatus,
   type Job,
 } from "@/lib/api";
+import { GeminiQuotaCard } from "@/components/gemini-quota-card";
 import { useToast } from "@/hooks/use-toast";
 
 export default function UploadStudioPage() {
@@ -66,13 +67,17 @@ export default function UploadStudioPage() {
   // YouTube 2D (Ghibli Telugu) controls
   const [ytLang, setYtLang] = React.useState("telugu");
   const [geminiQuota, setGeminiQuota] = React.useState<GeminiQuotaStatus | null>(null);
+  const [refreshingQuota, setRefreshingQuota] = React.useState(false);
 
-  const refreshGeminiQuota = React.useCallback(async () => {
+  const refreshGeminiQuota = React.useCallback(async (clearCooldowns = false) => {
+    if (clearCooldowns) setRefreshingQuota(true);
     try {
-      const q = await getGeminiQuota();
+      const q = await getGeminiQuota(clearCooldowns);
       setGeminiQuota(q);
     } catch {
       // ignore transient quota load errors
+    } finally {
+      if (clearCooldowns) setRefreshingQuota(false);
     }
   }, []);
 
@@ -544,57 +549,11 @@ export default function UploadStudioPage() {
                           </span>
                         ) : null}
                       </div>
-                      {geminiQuota && (
-                        <div className="rounded-lg border border-white/10 bg-slate-950/75 px-3 py-2 space-y-1.5 text-[11px]">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-medium text-slate-300">
-                              Gemini API Quota (Cute Voice 10/day per key)
-                            </span>
-                            <div className="flex items-center gap-2">
-                              {geminiQuota.last_active && (
-                                <span className="text-emerald-300 font-mono text-[10px]">
-                                  Active: {geminiQuota.last_active.label} • {geminiQuota.last_active.model}
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => void refreshGeminiQuota()}
-                                title="Refresh Gemini quota"
-                                className="inline-flex items-center gap-1 rounded border border-white/10 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white"
-                              >
-                                <RefreshCw className="h-2.5 w-2.5" />
-                                Refresh
-                              </button>
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {geminiQuota.slots
-                              .filter((s) => s.configured)
-                              .map((s) => {
-                                const rem =
-                                  s.tts_25_remaining ??
-                                  (s.tts_25_exhausted ? 0 : Math.max(0, s.tts_25_limit - s.tts_25_used));
-                                return (
-                                  <span
-                                    key={s.slot}
-                                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 border font-mono text-[10px] ${
-                                      !s.enabled
-                                        ? "border-slate-700 bg-slate-900/60 text-slate-500"
-                                        : s.tts_25_exhausted || rem === 0
-                                          ? "border-amber-500/40 bg-amber-950/40 text-amber-300"
-                                          : "border-emerald-500/35 bg-emerald-950/35 text-emerald-200"
-                                    }`}
-                                  >
-                                    {s.label} ({s.masked}):{" "}
-                                    {!s.enabled
-                                      ? "OFF"
-                                      : `${rem} left / ${s.tts_25_limit} TTS${rem === 0 ? " (Exhausted)" : ""} • ${s.script_calls_today} scripts`}
-                                  </span>
-                                );
-                              })}
-                          </div>
-                        </div>
-                      )}
+                      <GeminiQuotaCard
+                        quota={geminiQuota}
+                        refreshing={refreshingQuota}
+                        onRefresh={() => refreshGeminiQuota(true)}
+                      />
                       <div className="flex flex-wrap items-center gap-2">
                         <select aria-label="Language" value={ytLang} onChange={(e) => setYtLang(e.target.value)} className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
                           <option value="telugu">Language: Telugu</option>

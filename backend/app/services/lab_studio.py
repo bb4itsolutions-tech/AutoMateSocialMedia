@@ -777,14 +777,21 @@ async def generate_or_edit_youtube_script(
     edit_instruction: str = "",
 ) -> dict[str, Any]:
     """Generate a new YouTube Shorts script or refine/edit an existing one using Gemini."""
-    from app.services.gemini_pool import get_gemini_keys
+    from app.services.gemini_pool import (
+        get_gemini_keys,
+        get_key_slot_label,
+        is_model_exhausted_today,
+        record_gemini_usage,
+        run_with_gemini_keys,
+    )
 
-    keys = get_gemini_keys()
-    if not keys:
+    from app.services.narrator import WORDS_PER_SEC_BY_LANG
+
+    if not get_gemini_keys():
         raise RuntimeError("No Gemini API key configured in Settings / backend/.env.")
-    client = genai.Client(api_key=keys[0].strip())
     lang_label = {"english": "English", "hindi": "Hindi (natural Hinglish/Devanagari)", "telugu": "Telugu (natural spoken Telugu)"}.get(language, language)
-    approx_words = max(25, int(duration_sec * 2.3))
+    wps = WORDS_PER_SEC_BY_LANG.get(language, 2.0)  # type: ignore[arg-type]
+    approx_words = max(20, round(duration_sec * wps))
 
     if current_script.strip() and edit_instruction.strip():
         prompt = (
@@ -803,26 +810,172 @@ async def generate_or_edit_youtube_script(
             f"Return ONLY JSON: {{\"script\": \"...\", \"hook\": \"first 1-sentence hook\"}}"
         )
 
-    last_err: Exception | None = None
-    for model_name in _LAB_MODELS:
-        try:
-            resp = await asyncio.to_thread(
-                client.models.generate_content,
-                model=model_name,
-                contents=[prompt],
-            )
-            parsed = _parse_json_safe(getattr(resp, "text", "") or "")
-            script_out = str(parsed.get("script") or "").strip()
-            if script_out:
-                return {
-                    "script": script_out,
-                    "hook": str(parsed.get("hook") or "").strip(),
-                    "model_used": model_name,
-                }
-        except Exception as exc:
-            last_err = exc
+    def _run_script(active_key: str) -> dict[str, Any]:
+        client = genai.Client(api_key=active_key.strip())
+        last_err: Exception | None = None
+        for model_name in _LAB_MODELS:
+            if is_model_exhausted_today(active_key, model_name):
+                continue
+            try:
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents=[prompt],
+                )
+                parsed = _parse_json_safe(getattr(resp, "text", "") or "")
+                script_out = str(parsed.get("script") or "").strip()
+                if script_out:
+                    record_gemini_usage(active_key, model_name, kind="script")
+                    return {
+                        "script": script_out,
+                        "hook": str(parsed.get("hook") or "").strip(),
+                        "model_used": model_name,
+                        "api_key_label": get_key_slot_label(active_key),
+                    }
+            except Exception as exc:
+                last_err = exc
+                if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc).upper():
+                    record_gemini_usage(active_key, model_name, kind="script", exhausted=True)
+                continue
+        raise RuntimeError(f"Script generation failed: {last_err}")
+
+    return await asyncio.to_thread(run_with_gemini_keys, _run_script)
+
+
+_LAB_GEMINI_TTS_MODELS = (
+    "gemini-2.5-flash-preview-tts",
+    "gemini-3.1-flash-tts-preview",
+)
+_LAB_EDGE_FALLBACK_BY_LANG = {
+    "english": "en-US-AriaNeural",
+    "hindi": "hi-IN-SwaraNeural",
+    "telugu": "te-IN-ShrutiNeural",
+}
+
+
+def _align_audio_to_beats(
+    audio_path: Path,
+    beats: list[dict[str, Any]],
+    out_wav: Path,
+) -> bool:
+    """Split a single continuous TTS audio pass at natural pauses and time-lock each segment to its scene."""
+    import wave
+    import numpy as np
+
+    if len(beats) < 2 or shutil.which("ffmpeg") is None:
+        return False
+
+    sr = 24000
+    dec = subprocess.run(
+        ["ffmpeg", "-y", "-i", str(audio_path), "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+    )
+    if dec.returncode != 0 or not dec.stdout:
+        return False
+
+    pcm = np.frombuffer(dec.stdout, dtype=np.int16)
+    total_samples = len(pcm)
+    if total_samples < sr:
+        return False
+
+    # 20ms frame RMS energy to locate natural breath/paragraph pauses
+    hop = 480  # 20ms at 24kHz
+    n_frames = total_samples // hop
+    if n_frames < 20:
+        return False
+    frames = pcm[: n_frames * hop].reshape(n_frames, hop).astype(np.float32)
+    rms = np.sqrt(np.mean(frames * frames, axis=1))
+    quiet_thresh = max(140.0, float(np.percentile(rms, 18)) * 1.6)
+    is_quiet = rms < quiet_thresh
+
+    valleys: list[tuple[int, float]] = []
+    run_start: int | None = None
+    for fi, q in enumerate(is_quiet):
+        if q and run_start is None:
+            run_start = fi
+        elif not q and run_start is not None:
+            if fi - run_start >= 5:  # >= 100ms pause
+                mid_sample = ((run_start + fi) // 2) * hop
+                valleys.append((mid_sample, float(fi - run_start)))
+            run_start = None
+
+    word_counts = [max(1, len(str(b.get("narration") or "").split())) for b in beats]
+    total_words = sum(word_counts)
+    split_points: list[int] = [0]
+    cum = 0
+    for i in range(len(beats) - 1):
+        cum += word_counts[i]
+        expected = int((cum / total_words) * total_samples)
+        prev = split_points[-1] + int(0.4 * sr)
+        search_lo = max(prev, expected - int(3.5 * sr))
+        search_hi = min(total_samples - int(0.4 * sr), expected + int(3.5 * sr))
+        candidates = [v for v in valleys if search_lo <= v[0] <= search_hi]
+        if candidates:
+            # Prefer longest pause near expected proportional position
+            best = min(candidates, key=lambda v: abs(v[0] - expected) - v[1] * 1200)
+            split_points.append(best[0])
+        else:
+            split_points.append(max(prev, min(total_samples - int(0.4 * sr), expected)))
+    split_points.append(total_samples)
+
+    total_video_dur = max(float(beats[-1].get("end_sec") or 0.0), total_samples / sr)
+    out_len = int((total_video_dur + 0.5) * sr)
+    out_buf = np.zeros(out_len, dtype=np.int16)
+    cursor = 0
+
+    for idx, beat in enumerate(beats):
+        seg = pcm[split_points[idx] : split_points[idx + 1]]
+        if len(seg) == 0:
             continue
-    raise RuntimeError(f"Script generation failed: {last_err}")
+        # Trim leading/trailing silence
+        nz = np.where(np.abs(seg) > 160)[0]
+        if len(nz) > 0:
+            pad = int(0.06 * sr)
+            seg = seg[max(0, int(nz[0]) - pad) : min(len(seg), int(nz[-1]) + pad)]
+
+        start_s = float(beat.get("start_sec") or 0.0)
+        end_s = float(beat.get("end_sec") or (start_s + len(seg) / sr))
+        slot_sec = max(0.8, end_s - start_s - 0.10)
+        seg_sec = len(seg) / float(sr)
+
+        if seg_sec > slot_sec * 1.02:
+            ratio = min(1.24, seg_sec / slot_sec)
+            tmp_in = out_wav.parent / f"_seg_in_{uuid.uuid4().hex[:6]}.wav"
+            tmp_out = out_wav.parent / f"_seg_out_{uuid.uuid4().hex[:6]}.wav"
+            try:
+                with wave.open(str(tmp_in), "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(sr)
+                    wf.writeframes(seg.tobytes())
+                p = subprocess.run(
+                    ["ffmpeg", "-y", "-i", str(tmp_in), "-af", f"atempo={ratio:.4f}", str(tmp_out)],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                )
+                if p.returncode == 0 and tmp_out.is_file():
+                    with wave.open(str(tmp_out), "rb") as wf_o:
+                        seg = np.frombuffer(wf_o.readframes(wf_o.getnframes()), dtype=np.int16)
+            finally:
+                tmp_in.unlink(missing_ok=True)
+                tmp_out.unlink(missing_ok=True)
+
+        place_at = max(cursor, int(start_s * sr))
+        needed = place_at + len(seg)
+        if needed > len(out_buf):
+            out_buf = np.pad(out_buf, (0, needed - len(out_buf)))
+        out_buf[place_at : place_at + len(seg)] = seg
+        cursor = place_at + len(seg) + int(0.05 * sr)
+
+    # Trim trailing zeros to last spoken sample
+    nz_all = np.where(np.abs(out_buf) > 10)[0]
+    final_end = min(len(out_buf), int(nz_all[-1]) + int(0.15 * sr)) if len(nz_all) > 0 else len(out_buf)
+    with wave.open(str(out_wav), "wb") as wf_final:
+        wf_final.setnchannels(1)
+        wf_final.setsampwidth(2)
+        wf_final.setframerate(sr)
+        wf_final.writeframes(out_buf[:final_end].tobytes())
+    return out_wav.is_file()
 
 
 async def generate_lab_voice(
@@ -832,9 +985,21 @@ async def generate_lab_voice(
     pitch: int = 0,
     volume_db: float = 0.0,
     cuteness: int = 0,
+    allow_edge_fallback: bool = True,
+    language: str = "telugu",
+    target_duration_sec: float = 0.0,
+    auto_fit_to_video: bool = False,
+    beats: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
-    """Synthesize spoken voiceover audio with adjustable rate, pitch, vocal boost, and cuteness/tone."""
+    """Synthesize spoken voiceover audio with multi-key Gemini TTS rotation + model fallback."""
     import edge_tts
+    from app.services.gemini_pool import (
+        get_gemini_keys,
+        get_key_slot_label,
+        is_model_exhausted_today,
+        record_gemini_usage,
+        run_with_gemini_keys,
+    )
 
     clean_text = (text or "").strip()
     if not clean_text:
@@ -848,50 +1013,84 @@ async def generate_lab_voice(
     out_path = _lab_previews_dir() / out_name
 
     used_gemini = False
+    tts_model_used = ""
+    api_key_label = ""
+    fallback_used = False
+    fallback_reason: str | None = None
+
     if voice.startswith("gemini:"):
         gemini_voice = voice.split(":", 1)[1] or "Leda"
         tone_hint = "cute, warm, expressive, natural human storyteller" if gemini_voice == "Leda" else "warm, expressive, natural human storyteller"
         tts_prompt = f"Speak the following script aloud in a {tone_hint} voice with natural emotion and pacing. Read ONLY the script:\n\n{clean_text}"
-        try:
-            def _call_lab_tts(active_key: str) -> bytes:
-                client = genai.Client(
-                    api_key=active_key.strip(),
-                    http_options=types.HttpOptions(api_version="v1beta"),
-                )
-                resp = client.models.generate_content(
-                    model="gemini-2.5-flash-preview-tts",
-                    contents=tts_prompt,
-                    config=types.GenerateContentConfig(
-                        response_modalities=["AUDIO"],
-                        speech_config=types.SpeechConfig(
-                            voice_config=types.VoiceConfig(
-                                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=gemini_voice)
-                            )
-                        ),
-                    ),
-                )
-                for cand in resp.candidates or []:
-                    for part in (cand.content.parts if cand.content else []):
-                        if getattr(part, "inline_data", None) and part.inline_data.data:
-                            return bytes(part.inline_data.data)
-                raise RuntimeError("Empty Gemini TTS audio")
 
-            pcm_bytes = await asyncio.to_thread(run_with_gemini_keys, _call_lab_tts)
-            wav_name = f"voice_{uuid.uuid4().hex[:10]}.wav"
-            wav_path = _lab_previews_dir() / wav_name
-            await asyncio.to_thread(_write_pcm_wav, pcm_bytes, wav_path, 24000)
-            raw_path = wav_path
-            out_name = wav_name
-            out_path = wav_path
-            used_gemini = True
-        except Exception as exc:
-            logger.warning("Lab Gemini TTS (%s) failed, falling back to edge-tts: %s", gemini_voice, exc)
-            used_gemini = False
+        if not get_gemini_keys():
+            fallback_reason = "Gemini API is disabled or no Gemini API keys are configured"
+        else:
+            last_tts_err: Exception | None = None
+            for tts_model in _LAB_GEMINI_TTS_MODELS:
+                try:
+                    def _call_lab_tts(active_key: str, _m: str = tts_model) -> tuple[bytes, str]:
+                        if is_model_exhausted_today(active_key, _m):
+                            raise RuntimeError(f"{_m} already exhausted today on {get_key_slot_label(active_key)}")
+                        client = genai.Client(
+                            api_key=active_key.strip(),
+                            http_options=types.HttpOptions(api_version="v1beta"),
+                        )
+                        try:
+                            resp = client.models.generate_content(
+                                model=_m,
+                                contents=tts_prompt,
+                                config=types.GenerateContentConfig(
+                                    response_modalities=["AUDIO"],
+                                    speech_config=types.SpeechConfig(
+                                        voice_config=types.VoiceConfig(
+                                            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=gemini_voice)
+                                        )
+                                    ),
+                                ),
+                            )
+                            for cand in resp.candidates or []:
+                                for part in (cand.content.parts if cand.content else []):
+                                    if getattr(part, "inline_data", None) and part.inline_data.data:
+                                        record_gemini_usage(active_key, _m, kind="tts")
+                                        return bytes(part.inline_data.data), get_key_slot_label(active_key)
+                            raise RuntimeError("Empty Gemini TTS audio")
+                        except Exception as inner_exc:
+                            if "429" in str(inner_exc) or "RESOURCE_EXHAUSTED" in str(inner_exc).upper():
+                                record_gemini_usage(active_key, _m, kind="tts", exhausted=True)
+                            raise
+
+                    pcm_bytes, api_key_label = await asyncio.to_thread(run_with_gemini_keys, _call_lab_tts)
+                    wav_name = f"voice_{uuid.uuid4().hex[:10]}.wav"
+                    wav_path = _lab_previews_dir() / wav_name
+                    await asyncio.to_thread(_write_pcm_wav, pcm_bytes, wav_path, 24000)
+                    raw_path = wav_path
+                    out_name = wav_name
+                    out_path = wav_path
+                    used_gemini = True
+                    tts_model_used = tts_model
+                    fallback_used = tts_model != _LAB_GEMINI_TTS_MODELS[0]
+                    if fallback_used:
+                        fallback_reason = f"Primary TTS model exhausted; fell back to {tts_model} on {api_key_label}"
+                    break
+                except Exception as exc:
+                    last_tts_err = exc
+                    logger.warning("Lab Gemini TTS (%s / %s) failed across keys: %s", gemini_voice, tts_model, str(exc)[:180])
+                    continue
+
+            if not used_gemini:
+                fallback_reason = f"All Gemini TTS keys/models failed ({str(last_tts_err)[:140]})"
+                if not allow_edge_fallback:
+                    raise RuntimeError(
+                        f"All configured Gemini API keys & TTS models are exhausted or failed ({last_tts_err}). "
+                        "Add another Gemini API key in Settings or enable Edge TTS fallback."
+                    )
 
     if not used_gemini:
         tts_voice = voice.split("#", 1)[0]
         if tts_voice.startswith("gemini:"):
-            tts_voice = "te-IN-ShrutiNeural"
+            tts_voice = _LAB_EDGE_FALLBACK_BY_LANG.get(language, "te-IN-ShrutiNeural")
+            fallback_used = True
         comm = edge_tts.Communicate(clean_text, voice=tts_voice, rate=rate_str, pitch=pitch_str)
         await comm.save(str(raw_path))
 
@@ -957,11 +1156,46 @@ async def generate_lab_voice(
     elif raw_path != out_path:
         shutil.move(str(raw_path), str(out_path))
 
+    audio_dur = await asyncio.to_thread(_get_audio_duration, out_path)
+    if auto_fit_to_video and beats and len(beats) >= 2 and has_ffmpeg:
+        aligned_out = _lab_previews_dir() / f"voice_{uuid.uuid4().hex[:10]}.wav"
+        aligned_ok = await asyncio.to_thread(_align_audio_to_beats, out_path, beats, aligned_out)
+        if aligned_ok and aligned_out.is_file():
+            out_path.unlink(missing_ok=True)
+            out_path = aligned_out
+            out_name = aligned_out.name
+            audio_dur = await asyncio.to_thread(_get_audio_duration, out_path)
+    elif auto_fit_to_video and target_duration_sec > 1.0 and audio_dur > target_duration_sec and has_ffmpeg:
+        ratio = audio_dur / max(1.0, target_duration_sec - 0.3)
+        if 1.01 < ratio <= 1.25:
+            fit_ext = out_path.suffix or ".mp3"
+            fit_out = _lab_previews_dir() / f"voice_{uuid.uuid4().hex[:10]}{fit_ext}"
+            fit_cmd = [
+                "ffmpeg", "-y", "-i", str(out_path),
+                "-af", f"atempo={ratio:.4f}",
+            ]
+            if fit_ext == ".mp3":
+                fit_cmd.extend(["-c:a", "libmp3lame", "-q:a", "2"])
+            fit_cmd.append(str(fit_out))
+            fit_proc = await asyncio.to_thread(
+                subprocess.run, fit_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True
+            )
+            if fit_proc.returncode == 0 and fit_out.is_file():
+                out_path.unlink(missing_ok=True)
+                out_path = fit_out
+                out_name = fit_out.name
+                audio_dur = await asyncio.to_thread(_get_audio_duration, out_path)
+
     return {
         "audio_url": f"/api/lab/media/preview/{out_name}",
         "audio_path": str(out_path),
+        "audio_duration_sec": round(audio_dur, 2),
         "voice": voice,
-        "engine": "Gemini TTS" if used_gemini else "Edge TTS",
+        "engine": "Gemini TTS" if used_gemini else "Edge TTS (Machine Fallback)" if fallback_used else "Edge TTS",
+        "tts_model": tts_model_used or ("edge-tts" if not used_gemini else ""),
+        "api_key_label": api_key_label,
+        "fallback_used": fallback_used,
+        "fallback_reason": fallback_reason,
         "rate": rate,
         "pitch": pitch,
         "volume_db": volume_db,
@@ -1038,10 +1272,12 @@ async def download_youtube_lab_video(url: str) -> dict[str, Any]:
     if not out_path.is_file():
         raise RuntimeError("Video download failed: output file missing.")
 
+    v_info = await asyncio.to_thread(probe_video_info, str(out_path))
     return {
         "video_path": str(out_path),
         "video_url": f"/api/lab/media/preview/{out_name}",
         "filename": out_name,
+        "duration_sec": round(float(v_info.get("duration") or 0.0), 2),
     }
 
 
@@ -1051,57 +1287,205 @@ async def generate_script_from_video(
     duration_sec: int = 35,
     instruction: str = "",
 ) -> dict[str, Any]:
-    """Watch a local/downloaded video with Gemini and generate a matching YouTube Shorts script."""
-    from app.services.gemini_pool import get_gemini_keys
+    """Watch the full video frame-by-frame with Gemini, detect scene cuts, and write a scene-locked hook script."""
+    import time as _time
+    from app.services.gemini_pool import (
+        get_gemini_keys,
+        get_key_slot_label,
+        is_model_exhausted_today,
+        record_gemini_usage,
+        run_with_gemini_keys,
+    )
+    from app.services.narrator import WORDS_PER_SEC_BY_LANG, _trim_beat_to_word_budget, detect_video_scenes
 
     src = Path(video_path)
     if not src.is_file():
         raise FileNotFoundError(f"Video file not found: {video_path}")
 
-    keys = get_gemini_keys()
-    if not keys:
+    if not get_gemini_keys():
         raise RuntimeError("No Gemini API key configured in Settings / backend/.env.")
 
-    clip_path, is_temp = _trim_clip_for_gemini(src)
-    client = genai.Client(api_key=keys[0].strip())
-    lang_label = {"english": "English", "hindi": "Hindi (natural Hinglish/Devanagari)", "telugu": "Telugu (natural spoken Telugu)"}.get(language, language)
-    approx_words = max(25, int(duration_sec * 2.3))
+    v_info = await asyncio.to_thread(probe_video_info, str(src))
+    actual_dur = float(v_info.get("duration") or duration_sec or 35.0)
+    target_dur = actual_dur if actual_dur >= 3.0 else float(duration_sec or 35.0)
+
+    scenes = await asyncio.to_thread(detect_video_scenes, str(src), target_dur)
+    wps = WORDS_PER_SEC_BY_LANG.get(language, 2.0)  # type: ignore[arg-type]
+    total_target_words = max(18, round(target_dur * wps))
+
+    scene_lines = []
+    for s in scenes:
+        s_dur = max(2.0, float(s["end_sec"]) - float(s["start_sec"]))
+        w_est = max(4, round(s_dur * wps))
+        w_max = max(w_est + 2, round(s_dur * (wps * 1.15)))
+        scene_lines.append(
+            f"- Beat {s['beat']} ({s['start_sec']:.1f}s -> {s['end_sec']:.1f}s, {s_dur:.1f}s): "
+            f"target ~{w_est} words (STRICT MAX {w_max} words)"
+        )
+    scene_guide = "\n".join(scene_lines)
+
+    lang_label = {
+        "english": "English",
+        "hindi": "Hindi (natural Hinglish/Devanagari)",
+        "telugu": "Telugu (natural spoken Telugu)",
+    }.get(language, language)
     extra = f"\nUser instruction: {instruction.strip()}" if instruction.strip() else ""
 
     prompt = (
-        f"Watch this video carefully and write a viral, spoken-word YouTube Shorts voiceover script that matches the visuals.\n"
-        f"Language: {lang_label}. Target length: ~{approx_words} words ({duration_sec}s).{extra}\n"
-        f"Start with a strong 1-sentence scroll-stopping hook.\n"
-        f"Return ONLY JSON: {{\"script\": \"...\", \"hook\": \"first 1-sentence hook\"}}"
-    )
+        f"Watch this FULL {target_dur:.1f}-second video carefully frame-by-frame and write a viral, spoken-word YouTube Shorts "
+        f"voiceover script that stays 100% synced scene-to-scene with what happens on screen.\n"
+        f"Language: {lang_label}. Speaking rate: ~{wps:.2f} words/sec.\n"
+        f"TOTAL target length: ~{total_target_words} words.{extra}\n\n"
+        f"EXACT VISUAL SCENE TIMELINE ({len(scenes)} beats covering 0.0s to {target_dur:.1f}s):\n{scene_guide}\n\n"
+        "CRITICAL SYNC & HOOK RULES:\n"
+        "1. Output EXACTLY the same number of beats ({len_s}) matching the timestamps above (`beat` 1 to {len_s}).\n"
+        "2. For EACH beat, describe ONLY what is happening on screen during that exact [start_sec -> end_sec] window.\n"
+        "3. Fast/short scenes MUST stay crisp within their word budget; slow/long scenes MUST have richer storytelling & engaging details to fill their full duration without rushing or leaving dead air.\n"
+        "4. Beat 1 MUST open with a strong, curiosity-sparking scroll-stopping hook grounded in the opening visual.\n"
+        "5. Final beat MUST end with a natural emotional payoff + brief subscribe nudge before {dur:.1f}s.\n"
+        "6. Inside `narration`, write ONLY pure spoken words (no timestamps, no labels, no stage directions).\n"
+        "Return ONLY valid JSON:\n"
+        "{{\n"
+        "  \"hook\": \"first 1-sentence hook\",\n"
+        "  \"beats\": [\n"
+        "    {{\"beat\": 1, \"start_sec\": 0.0, \"end_sec\": 8.0, \"visual_summary\": \"what happens on screen\", \"narration\": \"spoken lines\"}}\n"
+        "  ]\n"
+        "}}"
+    ).replace("{len_s}", str(len(scenes))).replace("{dur:.1f}", f"{target_dur:.1f}")
 
-    try:
-        video_bytes = clip_path.read_bytes()
-        video_part = types.Part.from_bytes(data=video_bytes, mime_type="video/mp4")
-
-        last_err: Exception | None = None
-        for model_name in _LAB_MODELS:
+    def _run_video_script(active_key: str) -> dict[str, Any]:
+        client = genai.Client(api_key=active_key.strip())
+        uploaded_file = None
+        clip_path: Path | None = None
+        is_temp = False
+        try:
             try:
-                resp = await asyncio.to_thread(
-                    client.models.generate_content,
-                    model=model_name,
-                    contents=[video_part, prompt],
+                uploaded_file = client.files.upload(file=str(src))
+                while uploaded_file.state.name == "PROCESSING":
+                    _time.sleep(2.0)
+                    uploaded_file = client.files.get(name=uploaded_file.name)
+                media_part: Any = uploaded_file
+            except Exception:
+                clip_path, is_temp = _trim_clip_for_gemini(src)
+                media_part = types.Part.from_bytes(data=clip_path.read_bytes(), mime_type="video/mp4")
+
+            last_err: Exception | None = None
+            best_parsed: dict[str, Any] | None = None
+            best_model = ""
+            for model_name in _LAB_MODELS:
+                if is_model_exhausted_today(active_key, model_name):
+                    continue
+                try:
+                    # Prefer higher-FPS video sampling when supported so fast cuts in the first minute aren't missed
+                    try:
+                        fps_part = types.Part(
+                            file_data=types.FileData(file_uri=uploaded_file.uri, mime_type="video/mp4"),
+                            video_metadata=types.VideoMetadata(fps=2),
+                        ) if uploaded_file is not None else media_part
+                        contents_payload = [fps_part, prompt]
+                    except Exception:
+                        contents_payload = [media_part, prompt]
+
+                    resp = client.models.generate_content(
+                        model=model_name,
+                        contents=contents_payload,
+                        config=types.GenerateContentConfig(response_mime_type="application/json"),
+                    )
+                    parsed = _parse_json_safe(getattr(resp, "text", "") or "")
+                    if isinstance(parsed, dict) and parsed.get("beats"):
+                        best_parsed = parsed
+                        best_model = model_name
+                        break
+                except Exception as exc:
+                    last_err = exc
+                    if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc).upper():
+                        record_gemini_usage(active_key, model_name, kind="script", exhausted=True)
+                    continue
+
+            if not best_parsed:
+                raise RuntimeError(f"Video script generation failed: {last_err}")
+
+            raw_beats = list(best_parsed.get("beats") or [])
+            normalized_beats: list[dict[str, Any]] = []
+            for idx, scene in enumerate(scenes):
+                src_b = raw_beats[idx] if idx < len(raw_beats) and isinstance(raw_beats[idx], dict) else {}
+                s_dur = max(2.0, float(scene["end_sec"]) - float(scene["start_sec"]))
+                strict_max_w = max(6, round(s_dur * (wps * 1.18)))
+                narration = str(src_b.get("narration") or "").strip()
+                if len(narration.split()) > strict_max_w + 2:
+                    narration = _trim_beat_to_word_budget(narration, strict_max_w)
+                normalized_beats.append({
+                    "beat": int(scene["beat"]),
+                    "start_sec": float(scene["start_sec"]),
+                    "end_sec": float(scene["end_sec"]),
+                    "visual_summary": str(src_b.get("visual_summary") or "").strip(),
+                    "narration": narration,
+                })
+
+            # If total words came back too short (<86% of target), run a fast text-only rebalance pass
+            total_words = sum(len(b["narration"].split()) for b in normalized_beats)
+            if total_words < int(total_target_words * 0.86) and normalized_beats:
+                rebalance_prompt = (
+                    f"Some scenes in this {target_dur:.1f}s narration are too short ({total_words}/{total_target_words} words), "
+                    f"especially longer scenes. Expand ONLY the under-filled beats in {lang_label} using their `visual_summary` "
+                    f"so every beat matches its scene duration (~{wps:.2f} words/sec). Keep exact same {len(scenes)} beats & timestamps.\n"
+                    f"Timeline:\n{scene_guide}\n\n"
+                    f"Draft JSON:\n{json.dumps({'beats': normalized_beats}, ensure_ascii=False)}"
                 )
-                parsed = _parse_json_safe(getattr(resp, "text", "") or "")
-                script_out = str(parsed.get("script") or "").strip()
-                if script_out:
-                    return {
-                        "script": script_out,
-                        "hook": str(parsed.get("hook") or "").strip(),
-                        "model_used": model_name,
-                    }
-            except Exception as exc:
-                last_err = exc
-                continue
-        raise RuntimeError(f"Video script generation failed: {last_err}")
-    finally:
-        if is_temp:
-            clip_path.unlink(missing_ok=True)
+                try:
+                    exp_resp = client.models.generate_content(
+                        model=best_model,
+                        contents=rebalance_prompt,
+                        config=types.GenerateContentConfig(response_mime_type="application/json"),
+                    )
+                    exp_parsed = _parse_json_safe(getattr(exp_resp, "text", "") or "")
+                    exp_beats = list((exp_parsed or {}).get("beats") or [])
+                    if len(exp_beats) == len(scenes):
+                        rebuilt: list[dict[str, Any]] = []
+                        for idx, scene in enumerate(scenes):
+                            eb = exp_beats[idx] if isinstance(exp_beats[idx], dict) else {}
+                            s_dur = max(2.0, float(scene["end_sec"]) - float(scene["start_sec"]))
+                            strict_max_w = max(6, round(s_dur * (wps * 1.18)))
+                            narr = str(eb.get("narration") or normalized_beats[idx]["narration"]).strip()
+                            if len(narr.split()) > strict_max_w + 2:
+                                narr = _trim_beat_to_word_budget(narr, strict_max_w)
+                            rebuilt.append({
+                                "beat": int(scene["beat"]),
+                                "start_sec": float(scene["start_sec"]),
+                                "end_sec": float(scene["end_sec"]),
+                                "visual_summary": str(eb.get("visual_summary") or normalized_beats[idx]["visual_summary"]).strip(),
+                                "narration": narr,
+                            })
+                        if sum(len(b["narration"].split()) for b in rebuilt) > total_words:
+                            normalized_beats = rebuilt
+                except Exception:
+                    pass
+
+            record_gemini_usage(active_key, best_model, kind="script")
+            full_script = "\n\n".join(b["narration"] for b in normalized_beats if b["narration"]).strip()
+            wc = len(full_script.split())
+            return {
+                "script": full_script,
+                "hook": str(best_parsed.get("hook") or (normalized_beats[0]["narration"] if normalized_beats else "")).strip(),
+                "beats": normalized_beats,
+                "model_used": best_model,
+                "api_key_label": get_key_slot_label(active_key),
+                "video_duration_sec": round(target_dur, 2),
+                "target_words": total_target_words,
+                "word_count": wc,
+                "estimated_voice_sec": round(wc / max(0.5, wps), 1),
+                "scenes_count": len(normalized_beats),
+            }
+        finally:
+            if uploaded_file is not None:
+                try:
+                    client.files.delete(name=uploaded_file.name)
+                except Exception:
+                    pass
+            if is_temp and clip_path is not None:
+                clip_path.unlink(missing_ok=True)
+
+    return await asyncio.to_thread(run_with_gemini_keys, _run_video_script)
 
 
 async def generate_youtube_package(
@@ -1194,16 +1578,32 @@ async def render_youtube_lab_preview(
     work_path = _lab_previews_dir() / f"tmp_{out_name}"
 
     if resolved_audio:
-        cmd = [
-            "ffmpeg", "-y",
-            "-stream_loop", "-1", "-i", str(bg_video),
-            "-i", str(resolved_audio),
-            "-map", "0:v:0", "-map", "1:a:0",
+        bg_info = await asyncio.to_thread(probe_video_info, str(bg_video))
+        bg_dur = float(bg_info.get("duration") or 0.0)
+        aud_dur = await asyncio.to_thread(_get_audio_duration, resolved_audio)
+
+        # If audio is slightly longer than the video, gently speed-fit audio instead of looping the video out of sync
+        audio_filter = ""
+        if bg_dur > 1.0 and aud_dur > bg_dur:
+            ratio = min(1.25, aud_dur / max(1.0, bg_dur - 0.15))
+            if ratio > 1.005:
+                audio_filter = f"atempo={ratio:.4f}"
+
+        cmd = ["ffmpeg", "-y"]
+        if bg_dur > 1.0 and aud_dur <= bg_dur * 1.25:
+            cmd.extend(["-i", str(bg_video), "-i", str(resolved_audio)])
+        else:
+            cmd.extend(["-stream_loop", "-1", "-i", str(bg_video), "-i", str(resolved_audio)])
+
+        cmd.extend(["-map", "0:v:0", "-map", "1:a:0"])
+        if audio_filter:
+            cmd.extend(["-af", audio_filter])
+        cmd.extend([
             "-shortest",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
             "-c:a", "aac", "-b:a", "192k",
             str(work_path),
-        ]
+        ])
         proc = await asyncio.to_thread(
             subprocess.run, cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True
         )

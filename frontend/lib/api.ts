@@ -373,8 +373,27 @@ export const generateLabVoice = (payload: {
   pitch: number;
   volume_db?: number;
   cuteness?: number;
+  allow_edge_fallback?: boolean;
+  language?: string;
+  target_duration_sec?: number;
+  auto_fit_to_video?: boolean;
+  beats?: LabScriptBeat[];
 }) =>
-  request<{ audio_url: string; audio_path: string; voice: string; engine?: string; rate: number; pitch: number; volume_db?: number; cuteness?: number }>(
+  request<{
+    audio_url: string;
+    audio_path: string;
+    audio_duration_sec?: number;
+    voice: string;
+    engine?: string;
+    tts_model?: string;
+    api_key_label?: string;
+    fallback_used?: boolean;
+    fallback_reason?: string | null;
+    rate: number;
+    pitch: number;
+    volume_db?: number;
+    cuteness?: number;
+  }>(
     "/api/lab/voice/generate",
     {
       method: "POST",
@@ -393,14 +412,22 @@ export const uploadYouTubeLabVideo = async (file: File) => {
     const text = await res.text();
     throw new Error(text || "Video upload failed");
   }
-  return res.json() as Promise<{ video_path: string; video_url: string; filename: string }>;
+  return res.json() as Promise<{ video_path: string; video_url: string; filename: string; duration_sec?: number }>;
 };
 
 export const downloadYouTubeLabVideo = (url: string) =>
-  request<{ video_path: string; video_url: string; filename: string }>("/api/lab/youtube/download-video", {
+  request<{ video_path: string; video_url: string; filename: string; duration_sec?: number }>("/api/lab/youtube/download-video", {
     method: "POST",
     body: JSON.stringify({ url }),
   });
+
+export interface LabScriptBeat {
+  beat: number;
+  start_sec: number;
+  end_sec: number;
+  visual_summary?: string;
+  narration: string;
+}
 
 export const generateScriptFromVideo = (payload: {
   video_path: string;
@@ -408,7 +435,18 @@ export const generateScriptFromVideo = (payload: {
   duration_sec?: number;
   instruction?: string;
 }) =>
-  request<{ script: string; hook: string; model_used?: string }>("/api/lab/youtube/script-from-video", {
+  request<{
+    script: string;
+    hook: string;
+    beats?: LabScriptBeat[];
+    model_used?: string;
+    api_key_label?: string;
+    video_duration_sec?: number;
+    target_words?: number;
+    word_count?: number;
+    estimated_voice_sec?: number;
+    scenes_count?: number;
+  }>("/api/lab/youtube/script-from-video", {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -531,6 +569,10 @@ export interface GeminiQuotaSlot {
   tts_25_limit: number;
   tts_25_remaining?: number;
   tts_25_exhausted: boolean;
+  tts_31_used?: number;
+  tts_31_limit?: number;
+  tts_31_remaining?: number;
+  tts_31_exhausted?: boolean;
   tts_total_today: number;
   script_calls_today: number;
   exhausted_models: string[];
@@ -541,6 +583,7 @@ export interface GeminiQuotaStatus {
   date: string;
   gemini_enabled: boolean;
   slots: GeminiQuotaSlot[];
+  fallback_chain?: string[];
   last_active: {
     slot: string;
     label: string;
@@ -550,5 +593,7 @@ export interface GeminiQuotaStatus {
   } | null;
 }
 
-export const getGeminiQuota = () =>
-  request<GeminiQuotaStatus>("/api/settings/gemini-quota");
+export const getGeminiQuota = (clearCooldowns = false) =>
+  request<GeminiQuotaStatus>(
+    `/api/settings/gemini-quota${clearCooldowns ? "?clear_cooldowns=true" : ""}`
+  );

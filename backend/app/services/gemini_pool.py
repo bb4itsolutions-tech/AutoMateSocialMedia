@@ -37,7 +37,7 @@ def _mask_key(key: str) -> str:
 
 
 def _slot_entries() -> list[dict[str, Any]]:
-    return [
+    entries: list[dict[str, Any]] = [
         {
             "slot": "api_1",
             "label": "API 1",
@@ -57,6 +57,20 @@ def _slot_entries() -> list[dict[str, Any]]:
             "enabled": bool(getattr(settings, "GEMINI_API_KEY_3_ENABLED", True)),
         },
     ]
+    seen = {e["key"] for e in entries if e["key"]}
+    extra_idx = 4
+    for extra_key in _parse_keys(getattr(settings, "GEMINI_API_KEYS", "") or ""):
+        if extra_key in seen:
+            continue
+        seen.add(extra_key)
+        entries.append({
+            "slot": f"api_{extra_idx}",
+            "label": f"API {extra_idx}",
+            "key": extra_key,
+            "enabled": True,
+        })
+        extra_idx += 1
+    return entries
 
 
 def get_key_slot_label(api_key: str) -> str:
@@ -135,8 +149,27 @@ def record_gemini_usage(
     _save_quota_data(data)
 
 
-def get_gemini_quota_status() -> dict[str, Any]:
-    """Return live daily quota & active status for API 1, API 2, API 3."""
+def is_model_exhausted_today(api_key: str, model: str) -> bool:
+    """Return True if this key already hit 429 RESOURCE_EXHAUSTED on `model` today."""
+    k = (api_key or "").strip()
+    if not k or not model:
+        return False
+    slot_id = _mask_key(k)
+    for entry in _slot_entries():
+        if entry["key"] and entry["key"] == k:
+            slot_id = entry["slot"]
+            break
+    data = _load_quota_data()
+    if data.get("date") != _today_key():
+        return False
+    bucket = (data.get("slots") or {}).get(slot_id) or {}
+    return model in (bucket.get("exhausted_models") or [])
+
+
+def get_gemini_quota_status(clear_cooldowns: bool = False) -> dict[str, Any]:
+    """Return live daily quota & active status for all configured Gemini API keys."""
+    if clear_cooldowns:
+        _KEY_COOLDOWN.clear()
     today = _today_key()
     data = _load_quota_data()
     if data.get("date") != today:
@@ -144,6 +177,7 @@ def get_gemini_quota_status() -> dict[str, Any]:
     slots_data = data.get("slots") or {}
     now = time.time()
     result_slots: list[dict[str, Any]] = []
+    active_key_labels: list[str] = []
     for entry in _slot_entries():
         sid = entry["slot"]
         key_val = entry["key"]
@@ -155,17 +189,29 @@ def get_gemini_quota_status() -> dict[str, Any]:
             "gemini-2.5-flash-preview-tts" in ex_models
             or tts_25_used >= _TTS_FREE_TIER_DAILY_LIMIT
         )
+        tts_31_used = int(tts_map.get("gemini-3.1-flash-tts-preview", 0))
+        tts_31_exhausted = (
+            "gemini-3.1-flash-tts-preview" in ex_models
+            or tts_31_used >= _TTS_FREE_TIER_DAILY_LIMIT
+        )
         cd_rem = max(0, int(_KEY_COOLDOWN.get(key_val, 0.0) - now)) if key_val else 0
+        enabled = bool(entry["enabled"]) if key_val else False
+        if key_val and enabled:
+            active_key_labels.append(f"{entry['label']} ({_mask_key(key_val)})")
         result_slots.append({
             "slot": sid,
             "label": entry["label"],
             "configured": bool(key_val),
-            "enabled": bool(entry["enabled"]) if key_val else False,
+            "enabled": enabled,
             "masked": _mask_key(key_val) if key_val else "",
             "tts_25_used": tts_25_used,
             "tts_25_limit": _TTS_FREE_TIER_DAILY_LIMIT,
             "tts_25_remaining": 0 if tts_25_exhausted else max(0, _TTS_FREE_TIER_DAILY_LIMIT - tts_25_used),
             "tts_25_exhausted": tts_25_exhausted,
+            "tts_31_used": tts_31_used,
+            "tts_31_limit": _TTS_FREE_TIER_DAILY_LIMIT,
+            "tts_31_remaining": 0 if tts_31_exhausted else max(0, _TTS_FREE_TIER_DAILY_LIMIT - tts_31_used),
+            "tts_31_exhausted": tts_31_exhausted,
             "tts_total_today": sum(int(v) for v in tts_map.values()),
             "script_calls_today": int(bucket.get("script_calls", 0)),
             "exhausted_models": ex_models,
@@ -176,6 +222,11 @@ def get_gemini_quota_status() -> dict[str, Any]:
         "gemini_enabled": is_gemini_enabled(),
         "slots": result_slots,
         "last_active": data.get("last_active"),
+        "fallback_chain": [
+            "1. Gemini 2.5 Flash TTS across active keys (" + (", ".join(active_key_labels) if active_key_labels else "None") + ")",
+            "2. Gemini 3.1 Flash TTS across active keys",
+            "3. Edge TTS (Machine Voice) if allowed",
+        ],
     }
 
 
@@ -222,6 +273,8 @@ def get_gemini_keys(primary_override: Optional[str] = None) -> list[str]:
 def mark_key_cooldown(api_key: str, exc: Optional[Exception] = None) -> None:
     """Place a failing key into cooldown so subsequent steps immediately use backup keys."""
     msg = str(exc or "").upper()
+    if "ALREADY EXHAUSTED TODAY" in msg:
+        return  # Per-model exhaustion should not lock out other models on the same key
     if any(tok in msg for tok in ("429", "RESOURCE_EXHAUSTED", "QUOTA", "403", "API_KEY_INVALID", "PERMISSION_DENIED")):
         secs = 600.0  # 10 min cooldown on quota/auth exhaustion
     else:
@@ -252,4 +305,6 @@ def run_with_gemini_keys(
                 masked,
                 str(exc)[:180],
             )
+    if last_exc is not None and type(last_exc).__name__ == "ScriptTooShortError":
+        raise last_exc
     raise RuntimeError(f"All {len(keys)} Gemini API key(s) failed: {last_exc}")

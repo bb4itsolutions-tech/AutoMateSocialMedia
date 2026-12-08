@@ -28,6 +28,7 @@ import {
   generateScriptFromVideo,
   generateYouTubeLabScript,
   generateYouTubePackage,
+  getGeminiQuota,
   getLabState,
   getLabVoices,
   queueDramaToYouTube,
@@ -38,9 +39,12 @@ import {
   updateLabRules,
   uploadYouTubeLabVideo,
   type DramaLine,
+  type GeminiQuotaStatus,
+  type LabScriptBeat,
   type LabState,
   type LabVoicePreset,
 } from "@/lib/api";
+import { GeminiQuotaCard } from "@/components/gemini-quota-card";
 import { useToast } from "@/hooks/use-toast";
 
 const FX_LABELS: Record<string, string> = {
@@ -88,14 +92,44 @@ export function AiLabStudio() {
   const [ytAudioUrl, setYtAudioUrl] = React.useState("");
   const [ytAudioPath, setYtAudioPath] = React.useState("");
   const [ytGeneratingVoice, setYtGeneratingVoice] = React.useState(false);
+  const [ytAllowEdgeFallback, setYtAllowEdgeFallback] = React.useState(false);
+  const [ytAutoFitToVideo, setYtAutoFitToVideo] = React.useState(true);
+  const [ytSourceDuration, setYtSourceDuration] = React.useState<number>(0);
+  const [ytBeats, setYtBeats] = React.useState<LabScriptBeat[]>([]);
+  const [geminiQuota, setGeminiQuota] = React.useState<GeminiQuotaStatus | null>(null);
+  const [refreshingQuota, setRefreshingQuota] = React.useState(false);
   const [ytVoiceMeta, setYtVoiceMeta] = React.useState<{
     voice: string;
     engine: string;
+    audio_duration_sec?: number;
+    tts_model?: string;
+    api_key_label?: string;
+    fallback_used?: boolean;
+    fallback_reason?: string | null;
     rate: number;
     pitch: number;
     volume_db: number;
     cuteness: number;
   } | null>(null);
+
+  const refreshGeminiQuota = React.useCallback(async (clearCooldowns = false) => {
+    if (clearCooldowns) setRefreshingQuota(true);
+    try {
+      const q = await getGeminiQuota(clearCooldowns);
+      setGeminiQuota(q);
+    } catch {
+      // ignore transient quota fetch error
+    } finally {
+      if (clearCooldowns) setRefreshingQuota(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void refreshGeminiQuota();
+    const onFocus = () => void refreshGeminiQuota();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshGeminiQuota]);
 
   const [ytSourceUrl, setYtSourceUrl] = React.useState("");
   const [ytSourcePath, setYtSourcePath] = React.useState("");
@@ -177,8 +211,10 @@ export function AiLabStudio() {
       });
       setYtScript(res.script);
       if (isEdit) setYtEditPrompt("");
+      void refreshGeminiQuota();
       toast({ title: isEdit ? "Script updated" : "Script generated" });
     } catch (err) {
+      void refreshGeminiQuota();
       toast({ title: "Script error", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
     } finally {
       setYtGeneratingScript(false);
@@ -193,8 +229,15 @@ export function AiLabStudio() {
       const res = await uploadYouTubeLabVideo(file);
       setYtSourcePath(res.video_path);
       setYtSourceName(res.filename);
+      if (res.duration_sec && res.duration_sec > 0) {
+        setYtSourceDuration(res.duration_sec);
+        setYtDuration(Math.round(res.duration_sec));
+      }
       setYtPreviewUrl(`${API_BASE}${res.video_url}?t=${Date.now()}`);
-      toast({ title: "Video uploaded", description: res.filename });
+      toast({
+        title: "Video uploaded",
+        description: res.duration_sec ? `${res.filename} (${res.duration_sec.toFixed(1)}s)` : res.filename,
+      });
     } catch (err) {
       toast({ title: "Upload failed", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
     } finally {
@@ -209,8 +252,15 @@ export function AiLabStudio() {
       const res = await downloadYouTubeLabVideo(ytSourceUrl.trim());
       setYtSourcePath(res.video_path);
       setYtSourceName(res.filename);
+      if (res.duration_sec && res.duration_sec > 0) {
+        setYtSourceDuration(res.duration_sec);
+        setYtDuration(Math.round(res.duration_sec));
+      }
       setYtPreviewUrl(`${API_BASE}${res.video_url}?t=${Date.now()}`);
-      toast({ title: "Video downloaded", description: res.filename });
+      toast({
+        title: "Video downloaded",
+        description: res.duration_sec ? `${res.filename} (${res.duration_sec.toFixed(1)}s)` : res.filename,
+      });
     } catch (err) {
       toast({ title: "Download failed", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
     } finally {
@@ -232,8 +282,20 @@ export function AiLabStudio() {
         instruction: ytEditPrompt,
       });
       setYtScript(res.script);
-      toast({ title: "Script generated from video!" });
+      setYtBeats(res.beats || []);
+      if (res.video_duration_sec && res.video_duration_sec > 0) {
+        setYtSourceDuration(res.video_duration_sec);
+        setYtDuration(Math.round(res.video_duration_sec));
+      }
+      void refreshGeminiQuota();
+      toast({
+        title: "Scene-synced script generated!",
+        description: res.word_count && res.video_duration_sec
+          ? `${res.word_count} words (~${res.estimated_voice_sec}s) for ${res.video_duration_sec.toFixed(1)}s video across ${res.scenes_count ?? 1} scenes`
+          : undefined,
+      });
     } catch (err) {
+      void refreshGeminiQuota();
       toast({ title: "Video script error", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
     } finally {
       setYtGeneratingScript(false);
@@ -247,6 +309,13 @@ export function AiLabStudio() {
     }
     setYtGeneratingVoice(true);
     try {
+      const paragraphs = ytScript.trim().split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+      const syncedBeats =
+        ytBeats.length >= 2 && paragraphs.length === ytBeats.length
+          ? ytBeats.map((b, idx) => ({ ...b, narration: paragraphs[idx] }))
+          : ytBeats.length >= 2
+            ? ytBeats
+            : undefined;
       const res = await generateLabVoice({
         text: ytScript,
         voice: ytVoice,
@@ -254,6 +323,11 @@ export function AiLabStudio() {
         pitch: ytPitch,
         volume_db: ytVolumeDb,
         cuteness: ytCuteness,
+        allow_edge_fallback: ytAllowEdgeFallback,
+        language: ytLang,
+        target_duration_sec: ytSourceDuration > 0 ? ytSourceDuration : ytDuration,
+        auto_fit_to_video: ytAutoFitToVideo,
+        beats: syncedBeats,
       });
       setYtAudioUrl(`${API_BASE}${res.audio_url}?t=${Date.now()}`);
       setYtAudioPath(res.audio_path);
@@ -262,13 +336,25 @@ export function AiLabStudio() {
       setYtVoiceMeta({
         voice: voiceLabel,
         engine: res.engine || "TTS",
+        audio_duration_sec: res.audio_duration_sec,
+        tts_model: res.tts_model,
+        api_key_label: res.api_key_label,
+        fallback_used: res.fallback_used,
+        fallback_reason: res.fallback_reason,
         rate: ytRate,
         pitch: ytPitch,
         volume_db: ytVolumeDb,
         cuteness: ytCuteness,
       });
-      toast({ title: "Voice generated", description: "Press play to listen and adjust rate/pitch/cuteness." });
+      void refreshGeminiQuota();
+      toast({
+        title: res.fallback_used ? "Voice generated (Fallback used)" : "Voice generated",
+        description: res.api_key_label
+          ? `${res.api_key_label} • ${res.tts_model || res.engine}${res.audio_duration_sec ? ` • ${res.audio_duration_sec.toFixed(1)}s` : ""}`
+          : res.fallback_reason || "Press play to listen and adjust rate/pitch/cuteness.",
+      });
     } catch (err) {
+      void refreshGeminiQuota();
       toast({ title: "Voice error", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
     } finally {
       setYtGeneratingVoice(false);
@@ -1022,6 +1108,13 @@ export function AiLabStudio() {
       )}
 
       {mode === "youtube" && (
+        <div className="space-y-4">
+          <GeminiQuotaCard
+            quota={geminiQuota}
+            refreshing={refreshingQuota}
+            onRefresh={() => refreshGeminiQuota(true)}
+            allowEdgeFallback={ytAllowEdgeFallback}
+          />
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* Left Column: Video Source, Script & Voice Studio */}
           <div className="space-y-6">
@@ -1151,6 +1244,48 @@ export function AiLabStudio() {
                 className="w-full rounded-xl border border-white/10 bg-slate-950 p-3 text-xs leading-relaxed text-white placeholder:text-slate-500"
               />
 
+              {(() => {
+                const words = ytScript.trim() ? ytScript.trim().split(/\s+/).length : 0;
+                const wps = ytLang === "telugu" ? 1.8 : ytLang === "hindi" ? 1.9 : 2.15;
+                const targetSec = ytSourceDuration > 0 ? ytSourceDuration : ytDuration;
+                const targetWords = Math.max(15, Math.round(targetSec * wps));
+                const estSec = words > 0 ? words / wps : 0;
+                const over = estSec > targetSec + 4;
+                const under = words > 0 && estSec < targetSec * 0.85;
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-950/60 px-3 py-1.5 text-[11px]">
+                    <span className="text-slate-300 font-mono">
+                      Words: <strong className="text-white">{words}</strong> / ~{targetWords} target
+                    </span>
+                    <span className={`font-mono ${over ? "text-rose-300" : under ? "text-amber-300" : "text-emerald-300"}`}>
+                      Est. Voice: ~{estSec.toFixed(0)}s / {ytSourceDuration > 0 ? `Video: ${ytSourceDuration.toFixed(0)}s` : `Target: ${ytDuration}s`}
+                      {over ? " (Too long — trim words)" : under ? " (Short)" : words > 0 ? " (Synced)" : ""}
+                    </span>
+                  </div>
+                );
+              })()}
+
+              {ytBeats.length > 0 && (
+                <details className="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-[11px]">
+                  <summary className="cursor-pointer font-medium text-sky-300">
+                    Scene Timeline ({ytBeats.length} detected scenes — click to inspect per-scene sync)
+                  </summary>
+                  <div className="mt-2 max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                    {ytBeats.map((b) => (
+                      <div key={b.beat} className="rounded-lg border border-white/5 bg-slate-900/70 px-2.5 py-1.5">
+                        <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                          <span>Beat {b.beat}: {b.start_sec.toFixed(1)}s → {b.end_sec.toFixed(1)}s ({(b.end_sec - b.start_sec).toFixed(1)}s)</span>
+                          <span>{b.narration.split(/\s+/).filter(Boolean).length} words</span>
+                        </div>
+                        {b.visual_summary && (
+                          <div className="text-[10px] text-emerald-300/90 mt-0.5">{b.visual_summary}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -1251,6 +1386,27 @@ export function AiLabStudio() {
                   />
                 </div>
 
+                <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2">
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ytAllowEdgeFallback}
+                      onChange={(e) => setYtAllowEdgeFallback(e.target.checked)}
+                      className="rounded border-white/20 bg-slate-900 accent-amber-400"
+                    />
+                    Allow machine voice (Edge TTS) fallback
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ytAutoFitToVideo}
+                      onChange={(e) => setYtAutoFitToVideo(e.target.checked)}
+                      className="rounded border-white/20 bg-slate-900 accent-emerald-400"
+                    />
+                    Auto-fit voice speed to video length ({ytSourceDuration > 0 ? `${ytSourceDuration.toFixed(0)}s` : `${ytDuration}s`})
+                  </label>
+                </div>
+
                 <div className="flex items-end">
                   <button
                     type="button"
@@ -1271,9 +1427,32 @@ export function AiLabStudio() {
                       <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300">
                         {ytVoiceMeta.voice}
                       </span>
-                      <span className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2.5 py-0.5 text-[10px] font-medium text-sky-300">
+                      <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-medium ${
+                        ytVoiceMeta.fallback_used
+                          ? "bg-amber-500/15 border-amber-500/30 text-amber-300"
+                          : "bg-sky-500/15 border-sky-500/30 text-sky-300"
+                      }`}>
                         {ytVoiceMeta.engine}
                       </span>
+                      {ytVoiceMeta.api_key_label && (
+                        <span className="rounded-full bg-violet-500/15 border border-violet-500/30 px-2.5 py-0.5 text-[10px] font-mono text-violet-200">
+                          Key: {ytVoiceMeta.api_key_label}
+                        </span>
+                      )}
+                      {ytVoiceMeta.tts_model && (
+                        <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[10px] font-mono text-slate-300">
+                          {ytVoiceMeta.tts_model}
+                        </span>
+                      )}
+                      {ytVoiceMeta.audio_duration_sec ? (
+                        <span className={`rounded-full border px-2 py-0.5 text-[10px] font-mono ${
+                          ytSourceDuration > 0 && ytVoiceMeta.audio_duration_sec > ytSourceDuration + 1.5
+                            ? "bg-rose-500/15 border-rose-500/30 text-rose-300"
+                            : "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                        }`}>
+                          Duration: {ytVoiceMeta.audio_duration_sec.toFixed(1)}s{ytSourceDuration > 0 ? ` / ${ytSourceDuration.toFixed(1)}s` : ""}
+                        </span>
+                      ) : null}
                       <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[10px] text-slate-300">
                         Speed: {ytVoiceMeta.rate >= 0 ? `+${ytVoiceMeta.rate}%` : `${ytVoiceMeta.rate}%`}
                       </span>
@@ -1442,6 +1621,7 @@ export function AiLabStudio() {
               )}
             </div>
           </div>
+        </div>
         </div>
       )}
     </div>

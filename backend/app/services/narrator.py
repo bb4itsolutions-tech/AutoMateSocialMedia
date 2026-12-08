@@ -36,6 +36,7 @@ from app.services.bgm_synth import generate_dynamic_bgm
 from app.services.gemini_pool import (
     get_gemini_keys,
     get_key_slot_label,
+    is_model_exhausted_today,
     record_gemini_usage,
     run_with_gemini_keys,
 )
@@ -555,35 +556,32 @@ Return ONLY valid JSON (no markdown fences):
                 return sum(len(str(b.get("narration") or "").split()) for b in (obj.get("beats") or []))
 
             def _gen_json(model_name: str, contents: Any, temperature: float) -> Optional[dict[str, Any]]:
-                """Call one model with 503 back-off (3 tries). Returns parsed JSON dict or None."""
+                """Call one model (SDK already handles transient retries). Returns parsed JSON dict or None."""
                 nonlocal last_err
-                for attempt in range(3):
-                    try:
-                        resp = client.models.generate_content(
-                            model=model_name,
-                            contents=contents,
-                            config=types.GenerateContentConfig(
-                                response_mime_type="application/json",
-                                temperature=temperature,
-                            ),
-                        )
-                        parsed_obj = json.loads((resp.text or "").strip())
-                        if isinstance(parsed_obj, dict) and parsed_obj.get("beats"):
-                            return parsed_obj
+                if is_model_exhausted_today(active_key, model_name):
+                    return None
+                try:
+                    resp = client.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            temperature=temperature,
+                        ),
+                    )
+                    parsed_obj = json.loads((resp.text or "").strip())
+                    if isinstance(parsed_obj, dict) and parsed_obj.get("beats"):
+                        return parsed_obj
+                    return None
+                except Exception as exc:
+                    last_err = exc
+                    msg = str(exc)
+                    if "429" in msg or "RESOURCE_EXHAUSTED" in msg.upper():
+                        record_gemini_usage(active_key, model_name, kind="script", exhausted=True)
+                        logger.warning("Narrator %s quota exhausted on this key", model_name)
                         return None
-                    except Exception as exc:
-                        last_err = exc
-                        msg = str(exc)
-                        if "429" in msg or "RESOURCE_EXHAUSTED" in msg.upper():
-                            record_gemini_usage(active_key, model_name, kind="script", exhausted=True)
-                            logger.warning("Narrator %s quota exhausted on this key", model_name)
-                            return None
-                        logger.warning("Narrator Gemini %s attempt %d failed: %s", model_name, attempt + 1, msg[:160])
-                        if "503" in msg or "UNAVAILABLE" in msg.upper() or "disconnected" in msg.lower():
-                            time.sleep(4 * (attempt + 1))
-                            continue
-                        return None
-                return None
+                    logger.warning("Narrator Gemini %s failed: %s", model_name, msg[:160])
+                    return None
 
             last_err: Optional[Exception] = None
             best: Optional[dict[str, Any]] = None
@@ -602,32 +600,45 @@ Return ONLY valid JSON (no markdown fences):
                 if words >= min_required_words:
                     break
 
-            # 2. Expand: if still short, ask EVERY model (not just the overloaded one) to lengthen it
+            # 2. Expand: if still short, try lightweight text-only expansion first (fast & avoids 503) across models
             if best is not None and best_words < min_required_words:
                 per_beat = round(total_target_words / max(1, len(scenes)))
-                for exp_model in _GEMINI_SCRIPT_MODELS:
+                exp_order = [best_model] + [m for m in _GEMINI_SCRIPT_MODELS if m != best_model]
+                for exp_round in range(2):
                     if best_words >= min_required_words:
                         break
-                    logger.warning(
-                        "Narrator script too short (%d/%d words for %.1fs video); expanding with %s",
-                        best_words, total_target_words, duration, exp_model,
-                    )
-                    expand_prompt = (
-                        f"This narration JSON has only {best_words} words for a {duration:.1f}-second video, so the voice "
-                        f"would stop early and leave silence. Rewrite the COMPLETE JSON keeping the exact same {len(scenes)} beats "
-                        f"and timestamps, making EVERY beat ~{per_beat} words of rich, cute, conversational {language.upper()} "
-                        f"that matches what happens on screen in that beat. TOTAL must be ~{total_target_words} words "
-                        f"(STRICT MINIMUM {min_required_words}). Keep all other fields.\n\n"
-                        f"Draft:\n{json.dumps(best, ensure_ascii=False)}"
-                    )
-                    expanded = _gen_json(exp_model, [video_file, expand_prompt], 0.82)
-                    exp_words = _count_words(expanded)
-                    if expanded is not None and exp_words > best_words:
-                        best, best_words = expanded, exp_words
-                        best_model = f"{best_model}+{exp_model}"
+                    for exp_model in exp_order:
+                        if best_words >= min_required_words:
+                            break
+                        logger.warning(
+                            "Narrator script too short (%d/%d words for %.1fs video); expanding round %d with %s",
+                            best_words, total_target_words, duration, exp_round + 1, exp_model,
+                        )
+                        expand_prompt = (
+                            f"This narration JSON has only {best_words} words for a {duration:.1f}-second video, so the voice "
+                            f"would stop early and leave silence. Rewrite the COMPLETE JSON keeping the exact same {len(scenes)} beats "
+                            f"and timestamps, making EVERY beat ~{per_beat} words of rich, cute, conversational {language.upper()} "
+                            f"that matches what happens on screen in that beat. TOTAL must be ~{total_target_words} words "
+                            f"(STRICT MINIMUM {min_required_words}). Keep all other fields.\n\n"
+                            f"Draft:\n{json.dumps(best, ensure_ascii=False)}"
+                        )
+                        expanded = _gen_json(exp_model, expand_prompt, 0.82)
+                        exp_words = _count_words(expanded)
+                        if expanded is not None and exp_words > best_words:
+                            best, best_words = expanded, exp_words
+                            if exp_model not in best_model:
+                                best_model = f"{best_model}+{exp_model}"
+                            break
 
             if best is None:
                 raise RuntimeError(f"All Gemini models failed for narration: {last_err}")
+            if best_words < int(total_target_words * 0.80):
+                raise ScriptTooShortError(
+                    f"Gemini script models are overloaded right now (503) — the script came back with only "
+                    f"{best_words} of ~{total_target_words} words needed for this {duration:.0f}s video, which would "
+                    f"leave silence after ~{round(best_words / max(0.5, wps))}s. No voice quota was used. "
+                    f"Please try again in 1-2 minutes."
+                )
             record_gemini_usage(active_key, best_model.split("+")[0], kind="script")
             return best, best_model, get_key_slot_label(active_key)
         finally:
@@ -1146,6 +1157,8 @@ async def render_narrated_video(
             for tts_model in _GEMINI_TTS_MODELS:
                 try:
                     def _call_model_with_key(active_key: str, _m: str = tts_model) -> tuple[bytes, str]:
+                        if is_model_exhausted_today(active_key, _m):
+                            raise RuntimeError(f"{_m} already exhausted today on {get_key_slot_label(active_key)}")
                         client = genai.Client(api_key=active_key.strip())
                         try:
                             resp = client.models.generate_content(
