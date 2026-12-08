@@ -334,6 +334,113 @@ export const queueDramaToYouTube = (dramaId: string) =>
     body: JSON.stringify({ drama_id: dramaId }),
   });
 
+export interface LabVoicePreset {
+  id: string;
+  label: string;
+}
+
+export interface YouTubePackageResult {
+  title: string;
+  description: string;
+  tags: string[];
+  banner_text: string;
+  banner_style: string;
+  subscribe_enabled: boolean;
+  subscribe_text: string;
+  subscribe_at_sec: number;
+  model_used?: string;
+}
+
+export const getLabVoices = () =>
+  request<Record<string, LabVoicePreset[]>>("/api/lab/voices");
+
+export const generateYouTubeLabScript = (payload: {
+  topic?: string;
+  language?: string;
+  duration_sec?: number;
+  current_script?: string;
+  edit_instruction?: string;
+}) =>
+  request<{ script: string; hook: string; model_used?: string }>("/api/lab/youtube/script", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const generateLabVoice = (payload: {
+  text: string;
+  voice: string;
+  rate: number;
+  pitch: number;
+  volume_db?: number;
+  cuteness?: number;
+}) =>
+  request<{ audio_url: string; audio_path: string; voice: string; engine?: string; rate: number; pitch: number; volume_db?: number; cuteness?: number }>(
+    "/api/lab/voice/generate",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+
+export const uploadYouTubeLabVideo = async (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`${API_BASE}/api/lab/youtube/upload-video`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || "Video upload failed");
+  }
+  return res.json() as Promise<{ video_path: string; video_url: string; filename: string }>;
+};
+
+export const downloadYouTubeLabVideo = (url: string) =>
+  request<{ video_path: string; video_url: string; filename: string }>("/api/lab/youtube/download-video", {
+    method: "POST",
+    body: JSON.stringify({ url }),
+  });
+
+export const generateScriptFromVideo = (payload: {
+  video_path: string;
+  language?: string;
+  duration_sec?: number;
+  instruction?: string;
+}) =>
+  request<{ script: string; hook: string; model_used?: string }>("/api/lab/youtube/script-from-video", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const generateYouTubePackage = (payload: {
+  script_text: string;
+  topic?: string;
+  language?: string;
+  instruction?: string;
+  section?: string;
+}) =>
+  request<YouTubePackageResult>("/api/lab/youtube/package", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const renderYouTubeLabPreview = (payload: {
+  audio_path?: string;
+  script_text?: string;
+  voice?: string;
+  rate?: number;
+  pitch?: number;
+  banner_text?: string;
+  subscribe_enabled?: boolean;
+  subscribe_text?: string;
+  source_video_path?: string;
+}) =>
+  request<{ video_url: string; video_path: string }>("/api/lab/youtube/render", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
 export const getProviders = () => request<Array<{ provider: string; daily_limit: number; used_today: number }>>("/api/providers");
 export const previewEditLibraryItem = (itemId: string) =>
   request<{ item_id: string; preview_url: string }>(`/api/library/${encodeURIComponent(itemId)}/preview-edit`, { method: "POST" });

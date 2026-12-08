@@ -22,15 +22,24 @@ import {
 import {
   API_BASE,
   analyzeLabReferenceUrl,
+  downloadYouTubeLabVideo,
   generateDramaScript,
+  generateLabVoice,
+  generateScriptFromVideo,
+  generateYouTubeLabScript,
+  generateYouTubePackage,
   getLabState,
+  getLabVoices,
   queueDramaToYouTube,
   renderDramaMovie,
+  renderYouTubeLabPreview,
   runLabTestRender,
   syncDailyIntoLab,
   updateLabRules,
+  uploadYouTubeLabVideo,
   type DramaLine,
   type LabState,
+  type LabVoicePreset,
 } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 
@@ -60,7 +69,50 @@ export function AiLabStudio() {
   const { toast } = useToast();
   const [state, setState] = React.useState<LabState | null>(null);
   const [loading, setLoading] = React.useState(true);
-  const [mode, setMode] = React.useState<"lab" | "drama">("lab");
+  const [mode, setMode] = React.useState<"lab" | "drama" | "youtube">("youtube");
+
+  // YouTube Lab Playground state
+  const [ytTopic, setYtTopic] = React.useState("3 psychological tricks that make people remember you");
+  const [ytLang, setYtLang] = React.useState<"english" | "hindi" | "telugu">("telugu");
+  const [ytDuration, setYtDuration] = React.useState(35);
+  const [ytScript, setYtScript] = React.useState("");
+  const [ytEditPrompt, setYtEditPrompt] = React.useState("");
+  const [ytGeneratingScript, setYtGeneratingScript] = React.useState(false);
+
+  const [voicePresets, setVoicePresets] = React.useState<Record<string, LabVoicePreset[]>>({});
+  const [ytVoice, setYtVoice] = React.useState("gemini:Leda");
+  const [ytRate, setYtRate] = React.useState(10);
+  const [ytPitch, setYtPitch] = React.useState(4);
+  const [ytVolumeDb, setYtVolumeDb] = React.useState(4);
+  const [ytCuteness, setYtCuteness] = React.useState(15);
+  const [ytAudioUrl, setYtAudioUrl] = React.useState("");
+  const [ytAudioPath, setYtAudioPath] = React.useState("");
+  const [ytGeneratingVoice, setYtGeneratingVoice] = React.useState(false);
+  const [ytVoiceMeta, setYtVoiceMeta] = React.useState<{
+    voice: string;
+    engine: string;
+    rate: number;
+    pitch: number;
+    volume_db: number;
+    cuteness: number;
+  } | null>(null);
+
+  const [ytSourceUrl, setYtSourceUrl] = React.useState("");
+  const [ytSourcePath, setYtSourcePath] = React.useState("");
+  const [ytSourceName, setYtSourceName] = React.useState("");
+  const [ytLoadingSource, setYtLoadingSource] = React.useState(false);
+
+  const [ytPkgInstruction, setYtPkgInstruction] = React.useState("");
+  const [ytTitle, setYtTitle] = React.useState("");
+  const [ytDescription, setYtDescription] = React.useState("");
+  const [ytTags, setYtTags] = React.useState("");
+  const [ytBannerText, setYtBannerText] = React.useState("");
+  const [ytSubscribeEnabled, setYtSubscribeEnabled] = React.useState(true);
+  const [ytSubscribeText, setYtSubscribeText] = React.useState("Subscribe for more!");
+  const [ytGeneratingPkg, setYtGeneratingPkg] = React.useState(false);
+
+  const [ytPreviewUrl, setYtPreviewUrl] = React.useState("");
+  const [ytRendering, setYtRendering] = React.useState(false);
 
   const [refUrl, setRefUrl] = React.useState("");
   const [analyzingUrl, setAnalyzingUrl] = React.useState(false);
@@ -97,7 +149,184 @@ export function AiLabStudio() {
 
   React.useEffect(() => {
     load();
+    getLabVoices()
+      .then((v) => setVoicePresets(v))
+      .catch(() => {});
   }, [load]);
+
+  React.useEffect(() => {
+    const list = voicePresets[ytLang];
+    if (list && list.length > 0 && !list.some((v) => v.id === ytVoice)) {
+      setYtVoice(list[0].id);
+    }
+  }, [ytLang, voicePresets, ytVoice]);
+
+  const handleYtGenerateScript = async (isEdit = false) => {
+    if (!isEdit && ytSourcePath) {
+      await handleYtScriptFromVideo();
+      return;
+    }
+    setYtGeneratingScript(true);
+    try {
+      const res = await generateYouTubeLabScript({
+        topic: ytTopic,
+        language: ytLang,
+        duration_sec: ytDuration,
+        current_script: isEdit ? ytScript : "",
+        edit_instruction: isEdit ? ytEditPrompt : "",
+      });
+      setYtScript(res.script);
+      if (isEdit) setYtEditPrompt("");
+      toast({ title: isEdit ? "Script updated" : "Script generated" });
+    } catch (err) {
+      toast({ title: "Script error", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
+    } finally {
+      setYtGeneratingScript(false);
+    }
+  };
+
+  const handleYtUploadVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setYtLoadingSource(true);
+    try {
+      const res = await uploadYouTubeLabVideo(file);
+      setYtSourcePath(res.video_path);
+      setYtSourceName(res.filename);
+      setYtPreviewUrl(`${API_BASE}${res.video_url}?t=${Date.now()}`);
+      toast({ title: "Video uploaded", description: res.filename });
+    } catch (err) {
+      toast({ title: "Upload failed", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
+    } finally {
+      setYtLoadingSource(false);
+    }
+  };
+
+  const handleYtDownloadVideo = async () => {
+    if (!ytSourceUrl.trim()) return;
+    setYtLoadingSource(true);
+    try {
+      const res = await downloadYouTubeLabVideo(ytSourceUrl.trim());
+      setYtSourcePath(res.video_path);
+      setYtSourceName(res.filename);
+      setYtPreviewUrl(`${API_BASE}${res.video_url}?t=${Date.now()}`);
+      toast({ title: "Video downloaded", description: res.filename });
+    } catch (err) {
+      toast({ title: "Download failed", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
+    } finally {
+      setYtLoadingSource(false);
+    }
+  };
+
+  const handleYtScriptFromVideo = async () => {
+    if (!ytSourcePath) {
+      toast({ title: "Upload or download a video first", variant: "destructive" });
+      return;
+    }
+    setYtGeneratingScript(true);
+    try {
+      const res = await generateScriptFromVideo({
+        video_path: ytSourcePath,
+        language: ytLang,
+        duration_sec: ytDuration,
+        instruction: ytEditPrompt,
+      });
+      setYtScript(res.script);
+      toast({ title: "Script generated from video!" });
+    } catch (err) {
+      toast({ title: "Video script error", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
+    } finally {
+      setYtGeneratingScript(false);
+    }
+  };
+
+  const handleYtGenerateVoice = async () => {
+    if (!ytScript.trim()) {
+      toast({ title: "Write or generate a script first", variant: "destructive" });
+      return;
+    }
+    setYtGeneratingVoice(true);
+    try {
+      const res = await generateLabVoice({
+        text: ytScript,
+        voice: ytVoice,
+        rate: ytRate,
+        pitch: ytPitch,
+        volume_db: ytVolumeDb,
+        cuteness: ytCuteness,
+      });
+      setYtAudioUrl(`${API_BASE}${res.audio_url}?t=${Date.now()}`);
+      setYtAudioPath(res.audio_path);
+      const voiceLabel =
+        (voicePresets[ytLang] || []).find((v) => v.id === ytVoice)?.label || ytVoice;
+      setYtVoiceMeta({
+        voice: voiceLabel,
+        engine: res.engine || "TTS",
+        rate: ytRate,
+        pitch: ytPitch,
+        volume_db: ytVolumeDb,
+        cuteness: ytCuteness,
+      });
+      toast({ title: "Voice generated", description: "Press play to listen and adjust rate/pitch/cuteness." });
+    } catch (err) {
+      toast({ title: "Voice error", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
+    } finally {
+      setYtGeneratingVoice(false);
+    }
+  };
+
+  const handleYtGeneratePackage = async (section = "all") => {
+    setYtGeneratingPkg(true);
+    try {
+      const res = await generateYouTubePackage({
+        script_text: ytScript,
+        topic: ytTopic,
+        language: ytLang,
+        instruction: ytPkgInstruction,
+        section,
+      });
+      if (section === "all" || section === "metadata") {
+        setYtTitle(res.title);
+        setYtDescription(res.description);
+        setYtTags(res.tags.join(", "));
+      }
+      if (section === "all" || section === "banner") {
+        setYtBannerText(res.banner_text);
+      }
+      if (section === "all" || section === "subscribe") {
+        setYtSubscribeEnabled(res.subscribe_enabled);
+        setYtSubscribeText(res.subscribe_text);
+      }
+      toast({ title: section === "all" ? "Metadata, Banner & Subscribe generated" : `Regenerated ${section}` });
+    } catch (err) {
+      toast({ title: "Package generation failed", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
+    } finally {
+      setYtGeneratingPkg(false);
+    }
+  };
+
+  const handleYtRenderPreview = async () => {
+    setYtRendering(true);
+    try {
+      const res = await renderYouTubeLabPreview({
+        audio_path: ytAudioPath || undefined,
+        script_text: ytScript,
+        voice: ytVoice,
+        rate: ytRate,
+        pitch: ytPitch,
+        banner_text: ytBannerText,
+        subscribe_enabled: ytSubscribeEnabled,
+        subscribe_text: ytSubscribeText,
+        source_video_path: ytSourcePath || undefined,
+      });
+      setYtPreviewUrl(`${API_BASE}${res.video_url}?t=${Date.now()}`);
+      toast({ title: "Preview rendered!" });
+    } catch (err) {
+      toast({ title: "Render failed", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
+    } finally {
+      setYtRendering(false);
+    }
+  };
 
   async function handleAnalyzeUrl(e: React.FormEvent) {
     e.preventDefault();
@@ -287,6 +516,18 @@ export function AiLabStudio() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-slate-950/60 p-1.5 self-start lg:self-auto">
+            <button
+              type="button"
+              onClick={() => setMode("youtube")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                mode === "youtube"
+                  ? "bg-white text-slate-950 shadow"
+                  : "text-slate-300 hover:text-white"
+              }`}
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              YouTube Lab
+            </button>
             <button
               type="button"
               onClick={() => setMode("lab")}
@@ -773,6 +1014,430 @@ export function AiLabStudio() {
               {!state.drama_renders.length && (
                 <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/30 p-8 text-center text-xs text-slate-400">
                   Click <strong className="text-white">1. Write Character Script</strong> on the left, review the voices, then click <strong className="text-white">2. Create Drama Video</strong>.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mode === "youtube" && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* Left Column: Video Source, Script & Voice Studio */}
+          <div className="space-y-6">
+            {/* 0. Video Source (Upload Local or Download URL) */}
+            <div className="rounded-3xl border border-white/10 bg-slate-900/70 p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <Film className="h-4 w-4 text-sky-400" />
+                  0. Video Source (Upload or Download)
+                </h2>
+                {ytSourceName && (
+                  <span className="text-[11px] text-emerald-300 truncate max-w-[180px]" title={ytSourceName}>
+                    Loaded: {ytSourceName}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/10">
+                  <FolderOutput className="h-3.5 w-3.5" />
+                  Upload Local Video
+                  <input type="file" accept="video/*" onChange={handleYtUploadVideo} className="hidden" />
+                </label>
+
+                <div className="flex flex-1 min-w-[200px] gap-2">
+                  <input
+                    type="text"
+                    value={ytSourceUrl}
+                    onChange={(e) => setYtSourceUrl(e.target.value)}
+                    placeholder="Paste Instagram / YouTube video URL..."
+                    className="flex-1 rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={ytLoadingSource || !ytSourceUrl.trim()}
+                    onClick={handleYtDownloadVideo}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-40"
+                  >
+                    {ytLoadingSource ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
+                    Download
+                  </button>
+                </div>
+              </div>
+
+              {ytSourcePath && (
+                <div className="space-y-2">
+                  {ytPreviewUrl && (
+                    <video
+                      key={ytPreviewUrl}
+                      controls
+                      playsInline
+                      src={ytPreviewUrl}
+                      onLoadedMetadata={(e) => {
+                        const dur = Math.round(e.currentTarget.duration || 0);
+                        if (dur > 0) setYtDuration(dur);
+                      }}
+                      className="w-full max-h-[240px] rounded-xl bg-black"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    disabled={ytGeneratingScript}
+                    onClick={handleYtScriptFromVideo}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-400/90 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                  >
+                    {ytGeneratingScript ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                    Analyze Video & Generate Script
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 1. Script Studio */}
+            <div className="rounded-3xl border border-white/10 bg-slate-900/70 p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-amber-400" />
+                  1. Script Studio
+                </h2>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={ytLang}
+                    onChange={(e) => setYtLang(e.target.value as "english" | "hindi" | "telugu")}
+                    className="rounded-lg border border-white/10 bg-slate-950 px-2.5 py-1 text-xs text-white"
+                  >
+                    <option value="english">English</option>
+                    <option value="hindi">Hindi</option>
+                    <option value="telugu">Telugu</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={5}
+                    max={600}
+                    value={ytDuration}
+                    onChange={(e) => setYtDuration(Number(e.target.value) || 35)}
+                    className="w-16 rounded-lg border border-white/10 bg-slate-950 px-2 py-1 text-xs text-white"
+                    title="Target duration (seconds, auto-set from video length)"
+                  />
+                  <span className="text-[11px] text-slate-400">sec</span>
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={ytTopic}
+                  onChange={(e) => setYtTopic(e.target.value)}
+                  placeholder="Enter a YouTube Shorts topic or idea..."
+                  className="flex-1 rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                />
+                <button
+                  type="button"
+                  disabled={ytGeneratingScript}
+                  onClick={() => handleYtGenerateScript(false)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-slate-200 disabled:opacity-50"
+                >
+                  {ytGeneratingScript ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  Generate
+                </button>
+              </div>
+
+              <textarea
+                rows={6}
+                value={ytScript}
+                onChange={(e) => setYtScript(e.target.value)}
+                placeholder="Write your script directly here, or click Generate above..."
+                className="w-full rounded-xl border border-white/10 bg-slate-950 p-3 text-xs leading-relaxed text-white placeholder:text-slate-500"
+              />
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={ytEditPrompt}
+                  onChange={(e) => setYtEditPrompt(e.target.value)}
+                  placeholder="Give AI edit instructions (e.g. 'make hook punchier', 'shorter')..."
+                  className="flex-1 rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                />
+                <button
+                  type="button"
+                  disabled={ytGeneratingScript || !ytScript.trim() || !ytEditPrompt.trim()}
+                  onClick={() => handleYtGenerateScript(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/10 disabled:opacity-40"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Apply Edit
+                </button>
+              </div>
+            </div>
+
+            {/* 2. Voice Studio */}
+            <div className="rounded-3xl border border-white/10 bg-slate-900/70 p-5 space-y-4">
+              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                <Mic2 className="h-4 w-4 text-emerald-400" />
+                2. Voice Studio (Adjustable & Playable)
+              </h2>
+
+              <div className={`grid grid-cols-1 gap-3 sm:grid-cols-3 ${ytGeneratingVoice ? "opacity-60 pointer-events-none" : ""}`}>
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] text-slate-400 mb-1">Voice</label>
+                  <select
+                    disabled={ytGeneratingVoice}
+                    value={ytVoice}
+                    onChange={(e) => setYtVoice(e.target.value)}
+                    className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white disabled:cursor-not-allowed"
+                  >
+                    {(voicePresets[ytLang] || [{ id: "en-US-AndrewNeural", label: "Andrew (US Male)" }]).map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Speed: {ytRate >= 0 ? `+${ytRate}%` : `${ytRate}%`}</label>
+                  <input
+                    type="range"
+                    disabled={ytGeneratingVoice}
+                    min={-50}
+                    max={50}
+                    step={5}
+                    value={ytRate}
+                    onChange={(e) => setYtRate(Number(e.target.value))}
+                    className="w-full accent-emerald-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Pitch: {ytPitch >= 0 ? `+${ytPitch}Hz` : `${ytPitch}Hz`}</label>
+                  <input
+                    type="range"
+                    disabled={ytGeneratingVoice}
+                    min={-20}
+                    max={20}
+                    step={2}
+                    value={ytPitch}
+                    onChange={(e) => setYtPitch(Number(e.target.value))}
+                    className="w-full accent-emerald-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Vocal Boost: {ytVolumeDb >= 0 ? `+${ytVolumeDb}dB` : `${ytVolumeDb}dB`}</label>
+                  <input
+                    type="range"
+                    disabled={ytGeneratingVoice}
+                    min={-6}
+                    max={12}
+                    step={1}
+                    value={ytVolumeDb}
+                    onChange={(e) => setYtVolumeDb(Number(e.target.value))}
+                    className="w-full accent-emerald-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Cuteness / Tone: {ytCuteness > 0 ? `+${ytCuteness} (Cute)` : ytCuteness < 0 ? `${ytCuteness} (Deep)` : "0 (Natural)"}</label>
+                  <input
+                    type="range"
+                    disabled={ytGeneratingVoice}
+                    min={-20}
+                    max={40}
+                    step={5}
+                    value={ytCuteness}
+                    onChange={(e) => setYtCuteness(Number(e.target.value))}
+                    className="w-full accent-pink-400"
+                  />
+                </div>
+
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    disabled={ytGeneratingVoice || !ytScript.trim()}
+                    onClick={handleYtGenerateVoice}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                  >
+                    {ytGeneratingVoice ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                    {ytGeneratingVoice ? "Generating..." : "Generate Voice"}
+                  </button>
+                </div>
+              </div>
+
+              {ytAudioUrl && (
+                <div className="rounded-xl border border-white/10 bg-slate-950 p-3 space-y-2.5">
+                  {ytVoiceMeta && (
+                    <div className="flex flex-wrap gap-1.5">
+                      <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                        {ytVoiceMeta.voice}
+                      </span>
+                      <span className="rounded-full bg-sky-500/15 border border-sky-500/30 px-2.5 py-0.5 text-[10px] font-medium text-sky-300">
+                        {ytVoiceMeta.engine}
+                      </span>
+                      <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[10px] text-slate-300">
+                        Speed: {ytVoiceMeta.rate >= 0 ? `+${ytVoiceMeta.rate}%` : `${ytVoiceMeta.rate}%`}
+                      </span>
+                      <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[10px] text-slate-300">
+                        Pitch: {ytVoiceMeta.pitch >= 0 ? `+${ytVoiceMeta.pitch}Hz` : `${ytVoiceMeta.pitch}Hz`}
+                      </span>
+                      <span className="rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[10px] text-slate-300">
+                        Boost: {ytVoiceMeta.volume_db >= 0 ? `+${ytVoiceMeta.volume_db}dB` : `${ytVoiceMeta.volume_db}dB`}
+                      </span>
+                      <span className="rounded-full bg-pink-500/15 border border-pink-500/30 px-2 py-0.5 text-[10px] text-pink-300">
+                        Cuteness: {ytVoiceMeta.cuteness >= 0 ? `+${ytVoiceMeta.cuteness}` : ytVoiceMeta.cuteness}
+                      </span>
+                    </div>
+                  )}
+                  <audio key={ytAudioUrl} controls src={ytAudioUrl} className="w-full h-9" />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right Column: Metadata + Video Banner + Subscribe (Single Generate) & Preview */}
+          <div className="space-y-6">
+            <div className="rounded-3xl border border-white/10 bg-slate-900/70 p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <Wand2 className="h-4 w-4 text-violet-400" />
+                  3. Metadata, Video Banner & Subscribe
+                </h2>
+                <button
+                  type="button"
+                  disabled={ytGeneratingPkg}
+                  onClick={() => handleYtGeneratePackage("all")}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-violet-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-violet-400 disabled:opacity-50"
+                >
+                  {ytGeneratingPkg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  Generate All
+                </button>
+              </div>
+
+              <input
+                type="text"
+                value={ytPkgInstruction}
+                onChange={(e) => setYtPkgInstruction(e.target.value)}
+                placeholder="Optional style/instruction for AI (e.g. 'curiosity gap title, 3-word banner')..."
+                className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+              />
+
+              <div className="space-y-3">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] text-slate-400">YouTube Title</label>
+                    <button
+                      type="button"
+                      onClick={() => handleYtGeneratePackage("metadata")}
+                      className="text-[11px] text-violet-300 hover:text-white inline-flex items-center gap-1"
+                    >
+                      <RefreshCw className="h-3 w-3" /> Regenerate
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={ytTitle}
+                    onChange={(e) => setYtTitle(e.target.value)}
+                    placeholder="Shorts title..."
+                    className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Description</label>
+                  <textarea
+                    rows={2}
+                    value={ytDescription}
+                    onChange={(e) => setYtDescription(e.target.value)}
+                    placeholder="Video description & hashtags..."
+                    className="w-full rounded-xl border border-white/10 bg-slate-950 p-2.5 text-xs text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Tags (comma-separated)</label>
+                  <input
+                    type="text"
+                    value={ytTags}
+                    onChange={(e) => setYtTags(e.target.value)}
+                    placeholder="shorts, psychology, viral"
+                    className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+
+                <div className="pt-2 border-t border-white/10">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] text-slate-400">Video Banner Text</label>
+                    <button
+                      type="button"
+                      onClick={() => handleYtGeneratePackage("banner")}
+                      className="text-[11px] text-violet-300 hover:text-white inline-flex items-center gap-1"
+                    >
+                      <RefreshCw className="h-3 w-3" /> Regenerate
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={ytBannerText}
+                    onChange={(e) => setYtBannerText(e.target.value)}
+                    placeholder="Top video banner hook..."
+                    className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+
+                <div className="pt-2 border-t border-white/10">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="inline-flex items-center gap-2 text-xs text-white">
+                      <input
+                        type="checkbox"
+                        checked={ytSubscribeEnabled}
+                        onChange={(e) => setYtSubscribeEnabled(e.target.checked)}
+                        className="rounded border-white/20"
+                      />
+                      Include Subscribe Button CTA
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleYtGeneratePackage("subscribe")}
+                      className="text-[11px] text-violet-300 hover:text-white inline-flex items-center gap-1"
+                    >
+                      <RefreshCw className="h-3 w-3" /> Regenerate
+                    </button>
+                  </div>
+                  {ytSubscribeEnabled && (
+                    <input
+                      type="text"
+                      value={ytSubscribeText}
+                      onChange={(e) => setYtSubscribeText(e.target.value)}
+                      placeholder="Subscribe CTA text..."
+                      className="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-xs text-white"
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* 4. Render & Preview */}
+            <div className="rounded-3xl border border-white/10 bg-slate-900/70 p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <Film className="h-4 w-4 text-sky-400" />
+                  4. Preview Video
+                </h2>
+                <button
+                  type="button"
+                  disabled={ytRendering || (!ytAudioPath && !ytScript.trim())}
+                  onClick={handleYtRenderPreview}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-40"
+                >
+                  {ytRendering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                  Render Preview
+                </button>
+              </div>
+              {ytPreviewUrl ? (
+                <video key={ytPreviewUrl} controls playsInline src={ytPreviewUrl} className="w-full max-h-[380px] rounded-2xl bg-black" />
+              ) : (
+                <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/30 p-6 text-center text-xs text-slate-400">
+                  Generate your script, voice, and package, then click <strong className="text-white">Render Preview</strong> to watch it here.
                 </div>
               )}
             </div>

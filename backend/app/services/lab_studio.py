@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from app.services.win_subprocess import no_window_kwargs
@@ -47,8 +48,9 @@ logger = logging.getLogger(__name__)
 
 _LAB_MODELS = (
     "gemini-2.5-flash",
-    "gemini-flash-latest",
-    "gemini-3-flash-preview",
+    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3.1-flash-lite",
 )
 
 
@@ -740,3 +742,496 @@ def queue_drama_to_youtube(drama_id: str) -> dict[str, Any]:
     target["yt_library_path"] = str(dest)
     _save_lab_state(state)
     return {"queued": True, "added_to_queue": added, "drama": target, "state": get_lab_state()}
+
+
+LAB_VOICE_PRESETS: dict[str, list[dict[str, str]]] = {
+    "english": [
+        {"id": "gemini:Leda", "label": "Leda (Gemini Cute Female)"},
+        {"id": "gemini:Aoede", "label": "Aoede (Gemini Warm Female)"},
+        {"id": "gemini:Puck", "label": "Puck (Gemini Expressive Male)"},
+        {"id": "en-US-AndrewNeural", "label": "Andrew (Edge US Male)"},
+        {"id": "en-US-AriaNeural", "label": "Aria (Edge US Female)"},
+    ],
+    "hindi": [
+        {"id": "gemini:Leda", "label": "Leda (Gemini Cute Female)"},
+        {"id": "gemini:Aoede", "label": "Aoede (Gemini Warm Female)"},
+        {"id": "gemini:Puck", "label": "Puck (Gemini Expressive Male)"},
+        {"id": "hi-IN-SwaraNeural", "label": "Swara (Edge Hindi Female)"},
+        {"id": "hi-IN-MadhurNeural", "label": "Madhur (Edge Hindi Male)"},
+    ],
+    "telugu": [
+        {"id": "gemini:Leda", "label": "Leda (Gemini Cute Female)"},
+        {"id": "gemini:Aoede", "label": "Aoede (Gemini Warm Female)"},
+        {"id": "gemini:Puck", "label": "Puck (Gemini Expressive Male)"},
+        {"id": "te-IN-ShrutiNeural", "label": "Shruti (Edge Telugu Female)"},
+        {"id": "te-IN-MohanNeural", "label": "Mohan (Edge Telugu Male)"},
+    ],
+}
+
+
+async def generate_or_edit_youtube_script(
+    topic: str = "",
+    language: str = "english",
+    duration_sec: int = 35,
+    current_script: str = "",
+    edit_instruction: str = "",
+) -> dict[str, Any]:
+    """Generate a new YouTube Shorts script or refine/edit an existing one using Gemini."""
+    from app.services.gemini_pool import get_gemini_keys
+
+    keys = get_gemini_keys()
+    if not keys:
+        raise RuntimeError("No Gemini API key configured in Settings / backend/.env.")
+    client = genai.Client(api_key=keys[0].strip())
+    lang_label = {"english": "English", "hindi": "Hindi (natural Hinglish/Devanagari)", "telugu": "Telugu (natural spoken Telugu)"}.get(language, language)
+    approx_words = max(25, int(duration_sec * 2.3))
+
+    if current_script.strip() and edit_instruction.strip():
+        prompt = (
+            f"You are a viral YouTube Shorts scriptwriter.\n"
+            f"Here is the user's current script:\n\"\"\"\n{current_script.strip()}\n\"\"\"\n\n"
+            f"Apply this edit instruction: {edit_instruction.strip()}\n"
+            f"Language: {lang_label}. Target length: ~{approx_words} words ({duration_sec}s).\n"
+            f"Return ONLY JSON: {{\"script\": \"...\", \"hook\": \"first 1-sentence hook\"}}"
+        )
+    else:
+        prompt = (
+            f"You are a viral YouTube Shorts scriptwriter.\n"
+            f"Write a punchy, spoken-word YouTube Shorts voiceover script about:\n{topic.strip() or 'An intriguing everyday fact'}\n"
+            f"Language: {lang_label}. Target length: ~{approx_words} words ({duration_sec}s).\n"
+            f"Start with a strong 1-sentence scroll-stopping hook, keep sentences short and conversational, and end with a natural payoff.\n"
+            f"Return ONLY JSON: {{\"script\": \"...\", \"hook\": \"first 1-sentence hook\"}}"
+        )
+
+    last_err: Exception | None = None
+    for model_name in _LAB_MODELS:
+        try:
+            resp = await asyncio.to_thread(
+                client.models.generate_content,
+                model=model_name,
+                contents=[prompt],
+            )
+            parsed = _parse_json_safe(getattr(resp, "text", "") or "")
+            script_out = str(parsed.get("script") or "").strip()
+            if script_out:
+                return {
+                    "script": script_out,
+                    "hook": str(parsed.get("hook") or "").strip(),
+                    "model_used": model_name,
+                }
+        except Exception as exc:
+            last_err = exc
+            continue
+    raise RuntimeError(f"Script generation failed: {last_err}")
+
+
+async def generate_lab_voice(
+    text: str,
+    voice: str = "en-US-AndrewNeural",
+    rate: int = 0,
+    pitch: int = 0,
+    volume_db: float = 0.0,
+    cuteness: int = 0,
+) -> dict[str, Any]:
+    """Synthesize spoken voiceover audio with adjustable rate, pitch, vocal boost, and cuteness/tone."""
+    import edge_tts
+
+    clean_text = (text or "").strip()
+    if not clean_text:
+        raise ValueError("Script text is empty.")
+
+    rate_str = f"{rate:+d}%"
+    pitch_str = f"{pitch:+d}Hz"
+    raw_name = f"voice_raw_{uuid.uuid4().hex[:10]}.mp3"
+    raw_path = _lab_previews_dir() / raw_name
+    out_name = f"voice_{uuid.uuid4().hex[:10]}.mp3"
+    out_path = _lab_previews_dir() / out_name
+
+    used_gemini = False
+    if voice.startswith("gemini:"):
+        gemini_voice = voice.split(":", 1)[1] or "Leda"
+        tone_hint = "cute, warm, expressive, natural human storyteller" if gemini_voice == "Leda" else "warm, expressive, natural human storyteller"
+        tts_prompt = f"Speak the following script aloud in a {tone_hint} voice with natural emotion and pacing. Read ONLY the script:\n\n{clean_text}"
+        try:
+            def _call_lab_tts(active_key: str) -> bytes:
+                client = genai.Client(
+                    api_key=active_key.strip(),
+                    http_options=types.HttpOptions(api_version="v1beta"),
+                )
+                resp = client.models.generate_content(
+                    model="gemini-2.5-flash-preview-tts",
+                    contents=tts_prompt,
+                    config=types.GenerateContentConfig(
+                        response_modalities=["AUDIO"],
+                        speech_config=types.SpeechConfig(
+                            voice_config=types.VoiceConfig(
+                                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=gemini_voice)
+                            )
+                        ),
+                    ),
+                )
+                for cand in resp.candidates or []:
+                    for part in (cand.content.parts if cand.content else []):
+                        if getattr(part, "inline_data", None) and part.inline_data.data:
+                            return bytes(part.inline_data.data)
+                raise RuntimeError("Empty Gemini TTS audio")
+
+            pcm_bytes = await asyncio.to_thread(run_with_gemini_keys, _call_lab_tts)
+            wav_name = f"voice_{uuid.uuid4().hex[:10]}.wav"
+            wav_path = _lab_previews_dir() / wav_name
+            await asyncio.to_thread(_write_pcm_wav, pcm_bytes, wav_path, 24000)
+            raw_path = wav_path
+            out_name = wav_name
+            out_path = wav_path
+            used_gemini = True
+        except Exception as exc:
+            logger.warning("Lab Gemini TTS (%s) failed, falling back to edge-tts: %s", gemini_voice, exc)
+            used_gemini = False
+
+    if not used_gemini:
+        tts_voice = voice.split("#", 1)[0]
+        if tts_voice.startswith("gemini:"):
+            tts_voice = "te-IN-ShrutiNeural"
+        comm = edge_tts.Communicate(clean_text, voice=tts_voice, rate=rate_str, pitch=pitch_str)
+        await comm.save(str(raw_path))
+
+    filters: list[str] = []
+    if cuteness != 0:
+        # Shift formant/brightness while preserving tempo
+        factor = max(0.85, min(1.25, 1.0 + (cuteness * 0.004)))
+        inv_factor = 1.0 / factor
+        filters.append(f"asetrate=24000*{factor:.4f},aresample=24000,atempo={inv_factor:.4f}")
+        if cuteness > 0:
+            filters.append(f"treble=g={min(6.0, cuteness * 0.12):.1f}")
+    if volume_db != 0.0:
+        filters.append(f"volume={volume_db:+.1f}dB")
+
+    has_ffmpeg = shutil.which("ffmpeg") is not None
+    if filters and has_ffmpeg:
+        fx_out = _lab_previews_dir() / f"voice_{uuid.uuid4().hex[:10]}.mp3"
+        cmd = [
+            "ffmpeg", "-y", "-i", str(raw_path),
+            "-af", ",".join(filters),
+            "-c:a", "libmp3lame", "-q:a", "2",
+            str(fx_out),
+        ]
+        proc = await asyncio.to_thread(
+            subprocess.run, cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True
+        )
+        if proc.returncode == 0 and fx_out.is_file():
+            if raw_path != fx_out:
+                raw_path.unlink(missing_ok=True)
+            out_path = fx_out
+            out_name = fx_out.name
+        else:
+            logger.warning("FFmpeg voice FX failed, falling back to raw/numpy: %s", proc.stderr[-200:])
+    elif (volume_db != 0.0 or cuteness != 0 or rate != 0 or pitch != 0) and raw_path.suffix.lower() == ".wav":
+        # Pure-Python numpy WAV FX so sliders work even without ffmpeg installed
+        import wave
+        import numpy as np
+
+        with wave.open(str(raw_path), "rb") as wf:
+            nch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            sr = wf.getframerate()
+            frames = wf.readframes(wf.getnframes())
+
+        if sw == 2 and frames:
+            samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32)
+            if volume_db != 0.0:
+                gain = float(10.0 ** (volume_db / 20.0))
+                samples = np.clip(samples * gain, -32768.0, 32767.0)
+            # Combine rate + cuteness/pitch into playback sample rate shift
+            speed_factor = max(0.6, min(1.5, 1.0 + (rate / 100.0) + (cuteness * 0.0025) + (pitch * 0.003)))
+            new_sr = max(8000, min(48000, int(sr * speed_factor)))
+            fx_name = f"voice_{uuid.uuid4().hex[:10]}.wav"
+            fx_path = _lab_previews_dir() / fx_name
+            with wave.open(str(fx_path), "wb") as wf_out:
+                wf_out.setnchannels(nch)
+                wf_out.setsampwidth(sw)
+                wf_out.setframerate(new_sr)
+                wf_out.writeframes(samples.astype(np.int16).tobytes())
+            raw_path.unlink(missing_ok=True)
+            out_path = fx_path
+            out_name = fx_name
+    elif raw_path != out_path:
+        shutil.move(str(raw_path), str(out_path))
+
+    return {
+        "audio_url": f"/api/lab/media/preview/{out_name}",
+        "audio_path": str(out_path),
+        "voice": voice,
+        "engine": "Gemini TTS" if used_gemini else "Edge TTS",
+        "rate": rate,
+        "pitch": pitch,
+        "volume_db": volume_db,
+        "cuteness": cuteness,
+    }
+
+
+async def download_youtube_lab_video(url: str) -> dict[str, Any]:
+    """Download a video from URL (Instagram, YouTube, etc.) into lab previews."""
+    clean_url = (url or "").strip()
+    if not clean_url:
+        raise ValueError("URL is required.")
+
+    out_name = f"src_{uuid.uuid4().hex[:10]}.mp4"
+    out_path = _lab_previews_dir() / out_name
+
+    dl_res: dict[str, Any] | None = None
+    yt_err: Exception | None = None
+    try:
+        dl_res = await ytdlp_download(clean_url, str(_lab_previews_dir()))
+    except Exception as exc:
+        yt_err = exc
+        logger.warning("Lab ytdlp_download failed for %s: %s", clean_url, exc)
+
+    if dl_res is None and "instagram.com" in clean_url.lower():
+        from app.services.download.playwright_ig import playwright_download
+
+        try:
+            dl_res = await playwright_download(
+                clean_url,
+                str(_lab_previews_dir()),
+                session_id=settings.INSTAGRAM_SESSION_ID or None,
+            )
+        except Exception as pw_exc:
+            logger.exception("Lab playwright_download failed for %s", clean_url)
+            raise RuntimeError(f"Download failed (yt-dlp: {yt_err}; playwright: {pw_exc})") from pw_exc
+
+    if dl_res is None:
+        # Fallback for YouTube / other sites: use Node.js runtime for YouTube JS extraction.
+        # If ffmpeg is installed, merge best mp4 video + m4a audio; otherwise download best combined or video-only mp4.
+        node_bin = shutil.which("node") or r"C:\Program Files\nodejs\node.exe"
+        js_runtime = f"node:{node_bin}" if Path(node_bin).is_file() else "node"
+        has_ffmpeg = shutil.which("ffmpeg") is not None
+        fmt = (
+            "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4]/bestvideo[ext=mp4]/best"
+            if has_ffmpeg
+            else "best[ext=mp4]/bestvideo[ext=mp4][height<=1080]/best"
+        )
+        cmd = [
+            sys.executable, "-m", "yt_dlp",
+            "--no-playlist",
+            "--js-runtimes", js_runtime,
+            "--remote-components", "ejs:github",
+            "-f", fmt,
+            "-o", str(out_path),
+            clean_url,
+        ]
+        if has_ffmpeg:
+            cmd.extend(["--merge-output-format", "mp4"])
+        proc = await asyncio.to_thread(
+            subprocess.run, cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True
+        )
+        if proc.returncode == 0 and out_path.is_file():
+            dl_res = {"video_path": str(out_path)}
+        else:
+            err_msg = (proc.stderr or proc.stdout or str(yt_err))[-400:]
+            logger.error("Lab fallback yt-dlp failed for %s: %s", clean_url, err_msg)
+            raise RuntimeError(f"Video download failed: {err_msg}")
+
+    downloaded = Path(str(dl_res.get("video_path") or ""))
+    if downloaded.is_file() and downloaded != out_path:
+        shutil.move(str(downloaded), str(out_path))
+
+    if not out_path.is_file():
+        raise RuntimeError("Video download failed: output file missing.")
+
+    return {
+        "video_path": str(out_path),
+        "video_url": f"/api/lab/media/preview/{out_name}",
+        "filename": out_name,
+    }
+
+
+async def generate_script_from_video(
+    video_path: str,
+    language: str = "english",
+    duration_sec: int = 35,
+    instruction: str = "",
+) -> dict[str, Any]:
+    """Watch a local/downloaded video with Gemini and generate a matching YouTube Shorts script."""
+    from app.services.gemini_pool import get_gemini_keys
+
+    src = Path(video_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Video file not found: {video_path}")
+
+    keys = get_gemini_keys()
+    if not keys:
+        raise RuntimeError("No Gemini API key configured in Settings / backend/.env.")
+
+    clip_path, is_temp = _trim_clip_for_gemini(src)
+    client = genai.Client(api_key=keys[0].strip())
+    lang_label = {"english": "English", "hindi": "Hindi (natural Hinglish/Devanagari)", "telugu": "Telugu (natural spoken Telugu)"}.get(language, language)
+    approx_words = max(25, int(duration_sec * 2.3))
+    extra = f"\nUser instruction: {instruction.strip()}" if instruction.strip() else ""
+
+    prompt = (
+        f"Watch this video carefully and write a viral, spoken-word YouTube Shorts voiceover script that matches the visuals.\n"
+        f"Language: {lang_label}. Target length: ~{approx_words} words ({duration_sec}s).{extra}\n"
+        f"Start with a strong 1-sentence scroll-stopping hook.\n"
+        f"Return ONLY JSON: {{\"script\": \"...\", \"hook\": \"first 1-sentence hook\"}}"
+    )
+
+    try:
+        video_bytes = clip_path.read_bytes()
+        video_part = types.Part.from_bytes(data=video_bytes, mime_type="video/mp4")
+
+        last_err: Exception | None = None
+        for model_name in _LAB_MODELS:
+            try:
+                resp = await asyncio.to_thread(
+                    client.models.generate_content,
+                    model=model_name,
+                    contents=[video_part, prompt],
+                )
+                parsed = _parse_json_safe(getattr(resp, "text", "") or "")
+                script_out = str(parsed.get("script") or "").strip()
+                if script_out:
+                    return {
+                        "script": script_out,
+                        "hook": str(parsed.get("hook") or "").strip(),
+                        "model_used": model_name,
+                    }
+            except Exception as exc:
+                last_err = exc
+                continue
+        raise RuntimeError(f"Video script generation failed: {last_err}")
+    finally:
+        if is_temp:
+            clip_path.unlink(missing_ok=True)
+
+
+async def generate_youtube_package(
+    script_text: str,
+    topic: str = "",
+    language: str = "english",
+    instruction: str = "",
+    section: str = "all",
+) -> dict[str, Any]:
+    """Generate YouTube Metadata, Video Banner, and Subscribe CTA in a single AI call (or regenerate one section)."""
+    from app.services.gemini_pool import get_gemini_keys
+
+    keys = get_gemini_keys()
+    if not keys:
+        raise RuntimeError("No Gemini API key configured in Settings / backend/.env.")
+    client = genai.Client(api_key=keys[0].strip())
+    context_text = script_text.strip() or topic.strip() or "YouTube Shorts video"
+    extra = f"\nUser instruction/style preference: {instruction.strip()}" if instruction.strip() else ""
+    focus = f"Focus especially on regenerating the '{section}' section." if section != "all" else ""
+
+    prompt = (
+        f"You are a YouTube Shorts growth strategist.\n"
+        f"Based on this script/topic ({language}):\n\"\"\"\n{context_text}\n\"\"\"{extra}\n{focus}\n\n"
+        f"Generate a complete YouTube Shorts launch package in ONE JSON object:\n"
+        f"{{\n"
+        f"  \"title\": \"<52 chars punchy mobile-safe YouTube Shorts title with #Shorts\",\n"
+        f"  \"description\": \"2-3 short lines + relevant hashtags\",\n"
+        f"  \"tags\": [\"tag1\", \"tag2\", \"tag3\", \"tag4\", \"tag5\"],\n"
+        f"  \"banner_text\": \"SHORT 2-5 WORD TOP VIDEO BANNER HOOK\",\n"
+        f"  \"banner_style\": \"bold_yellow\" | \"clean_white\" | \"neon_red\",\n"
+        f"  \"subscribe_enabled\": true,\n"
+        f"  \"subscribe_text\": \"Subscribe for more!\",\n"
+        f"  \"subscribe_at_sec\": 2.5\n"
+        f"}}\n"
+        f"Return ONLY valid JSON."
+    )
+
+    last_err: Exception | None = None
+    for model_name in _LAB_MODELS:
+        try:
+            resp = await asyncio.to_thread(
+                client.models.generate_content,
+                model=model_name,
+                contents=[prompt],
+            )
+            parsed = _parse_json_safe(getattr(resp, "text", "") or "")
+            if parsed:
+                return {
+                    "title": str(parsed.get("title") or "").strip(),
+                    "description": str(parsed.get("description") or "").strip(),
+                    "tags": [str(t).strip() for t in (parsed.get("tags") or []) if str(t).strip()],
+                    "banner_text": str(parsed.get("banner_text") or "").strip(),
+                    "banner_style": str(parsed.get("banner_style") or "bold_yellow").strip(),
+                    "subscribe_enabled": bool(parsed.get("subscribe_enabled", True)),
+                    "subscribe_text": str(parsed.get("subscribe_text") or "Subscribe").strip(),
+                    "subscribe_at_sec": float(parsed.get("subscribe_at_sec") or 2.5),
+                    "model_used": model_name,
+                }
+        except Exception as exc:
+            last_err = exc
+            continue
+    raise RuntimeError(f"Package generation failed: {last_err}")
+
+
+async def render_youtube_lab_preview(
+    audio_path: Optional[str] = None,
+    script_text: str = "",
+    voice: str = "en-US-AndrewNeural",
+    rate: int = 0,
+    pitch: int = 0,
+    banner_text: str = "",
+    subscribe_enabled: bool = True,
+    subscribe_text: str = "Subscribe",
+    source_video_path: Optional[str] = None,
+) -> dict[str, Any]:
+    """Render a playable 9:16 YouTube Shorts preview with voiceover, video banner, and subscribe CTA."""
+    from app.services.fx_renderer import _draw_subscribe_cta, apply_text_overlay
+
+    resolved_audio = Path(audio_path) if audio_path and Path(audio_path).is_file() else None
+    if not resolved_audio and script_text.strip():
+        voice_res = await generate_lab_voice(script_text, voice=voice, rate=rate, pitch=pitch)
+        resolved_audio = Path(voice_res["audio_path"])
+
+    bg_video = Path(source_video_path) if source_video_path and Path(source_video_path).is_file() else _find_sample_library_video()
+    if not bg_video:
+        raise FileNotFoundError("No sample video found in library. Upload or download a video first to preview.")
+
+    out_name = f"yt_lab_{uuid.uuid4().hex[:10]}.mp4"
+    out_path = _lab_previews_dir() / out_name
+    work_path = _lab_previews_dir() / f"tmp_{out_name}"
+
+    if resolved_audio:
+        cmd = [
+            "ffmpeg", "-y",
+            "-stream_loop", "-1", "-i", str(bg_video),
+            "-i", str(resolved_audio),
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-shortest",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-c:a", "aac", "-b:a", "192k",
+            str(work_path),
+        ]
+        proc = await asyncio.to_thread(
+            subprocess.run, cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"FFmpeg mux failed: {proc.stderr[-400:]}")
+    else:
+        shutil.copy2(bg_video, work_path)
+
+    current = work_path
+    if banner_text.strip():
+        banner_out = _lab_previews_dir() / f"ban_{out_name}"
+        await asyncio.to_thread(apply_text_overlay, str(current), str(banner_out), banner_text.strip())
+        current.unlink(missing_ok=True)
+        current = banner_out
+
+    if subscribe_enabled:
+        sub_out = _lab_previews_dir() / f"sub_{out_name}"
+        try:
+            await asyncio.to_thread(_draw_subscribe_cta, str(current), str(sub_out), subscribe_text.strip() or "Subscribe")
+            current.unlink(missing_ok=True)
+            current = sub_out
+        except Exception:
+            pass
+
+    if current != out_path:
+        shutil.move(str(current), str(out_path))
+
+    return {
+        "video_url": f"/api/lab/media/preview/{out_name}",
+        "video_path": str(out_path),
+    }
