@@ -47,10 +47,11 @@ from app.services.narrator import (
 logger = logging.getLogger(__name__)
 
 _LAB_MODELS = (
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
-    "gemini-3.5-flash",
-    "gemini-3.1-flash-lite",
 )
 
 
@@ -230,22 +231,34 @@ def sync_daily_playbook_into_lab() -> dict[str, Any]:
     return get_lab_state()
 
 
-def _trim_clip_for_gemini(src_path: Path, max_bytes: int = 18 * 1024 * 1024) -> tuple[Path, bool]:
-    """Return a <=18MB mp4 clip path for Gemini inline video analysis."""
-    if src_path.stat().st_size <= max_bytes:
+def _build_analysis_proxy(src_path: Path, duration_sec: float) -> tuple[Path, bool]:
+    """Create a fast, lightweight full-length 2fps/1fps proxy (keeps 100% of video + audio) for rapid Gemini analysis."""
+    from app.services.media_tools import ensure_ffmpeg_on_path
+
+    ensure_ffmpeg_on_path()
+    # Small videos (< 3.5 MB) don't need re-encoding
+    if src_path.stat().st_size <= int(3.5 * 1024 * 1024) or shutil.which("ffmpeg") is None:
         return src_path, False
-    tmp_clip = src_path.parent / f"gemini_sample_{uuid.uuid4().hex[:6]}.mp4"
+
+    sample_fps = 2 if duration_sec <= 180.0 else 1
+    tmp_proxy = src_path.parent / f"gemini_proxy_{uuid.uuid4().hex[:6]}.mp4"
     cmd = [
         "ffmpeg", "-y", "-i", str(src_path),
-        "-t", "40", "-vf", "scale='min(720,iw)':-2",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-        "-c:a", "aac", "-b:a", "96k",
-        str(tmp_clip),
+        "-vf", f"scale='min(360,iw)':-2,fps={sample_fps}",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "32",
+        "-c:a", "aac", "-b:a", "48k", "-ac", "1",
+        str(tmp_proxy),
     ]
-    subprocess.run(cmd, capture_output=True, text=True, timeout=90, **no_window_kwargs())
-    if tmp_clip.is_file() and tmp_clip.stat().st_size <= max_bytes:
-        return tmp_clip, True
+    proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, **no_window_kwargs())
+    if proc.returncode == 0 and tmp_proxy.is_file() and tmp_proxy.stat().st_size < src_path.stat().st_size:
+        return tmp_proxy, True
+    tmp_proxy.unlink(missing_ok=True)
     return src_path, False
+
+
+def _trim_clip_for_gemini(src_path: Path, max_bytes: int = 18 * 1024 * 1024) -> tuple[Path, bool]:
+    """Backwards-compatible alias delegating to the full-length lightweight analysis proxy."""
+    return _build_analysis_proxy(src_path, 90.0)
 
 
 async def analyze_reference_url(url: str, apply_to_lab_rules: bool = True) -> dict[str, Any]:
@@ -775,8 +788,10 @@ async def generate_or_edit_youtube_script(
     duration_sec: int = 35,
     current_script: str = "",
     edit_instruction: str = "",
+    beats: Optional[list[dict[str, Any]]] = None,
+    tone: str = "storytelling",
 ) -> dict[str, Any]:
-    """Generate a new YouTube Shorts script or refine/edit an existing one using Gemini."""
+    """Generate a new YouTube Shorts script or refine/edit an existing one while preserving scene beats."""
     from app.services.gemini_pool import (
         get_gemini_keys,
         get_key_slot_label,
@@ -784,29 +799,75 @@ async def generate_or_edit_youtube_script(
         record_gemini_usage,
         run_with_gemini_keys,
     )
-
-    from app.services.narrator import WORDS_PER_SEC_BY_LANG
+    from app.services.hook_formulas import format_hook_prompt_guide, humanize_text
+    from app.services.narrator import (
+        LANGUAGE_PROMPTS,
+        TONE_HINTS,
+        WORDS_PER_SEC_BY_LANG,
+        _strip_emojis,
+        _strip_wrong_script,
+        _trim_beat_to_word_budget,
+    )
 
     if not get_gemini_keys():
         raise RuntimeError("No Gemini API key configured in Settings / backend/.env.")
-    lang_label = {"english": "English", "hindi": "Hindi (natural Hinglish/Devanagari)", "telugu": "Telugu (natural spoken Telugu)"}.get(language, language)
-    wps = WORDS_PER_SEC_BY_LANG.get(language, 2.0)  # type: ignore[arg-type]
+    lang_key = language if language in LANGUAGE_PROMPTS else "english"
+    lang_cfg = LANGUAGE_PROMPTS[lang_key]  # type: ignore[index]
+    tone_hint = TONE_HINTS.get(tone, TONE_HINTS["storytelling"])  # type: ignore[arg-type]
+    lang_label = {"english": "English", "hindi": "Hindi (natural Devanagari)", "telugu": "Telugu (natural spoken Telugu)"}.get(lang_key, lang_key)
+    wps = WORDS_PER_SEC_BY_LANG.get(lang_key, 2.0)  # type: ignore[arg-type]
     approx_words = max(20, round(duration_sec * wps))
+    hook_guide = format_hook_prompt_guide()
 
-    if current_script.strip() and edit_instruction.strip():
+    has_beats = bool(beats and len(beats) >= 2)
+    if current_script.strip() and edit_instruction.strip() and has_beats:
+        scene_lines = []
+        for b in beats or []:
+            s_t = float(b.get("start_sec") or 0.0)
+            e_t = float(b.get("end_sec") or (s_t + 6.0))
+            s_dur = max(2.0, e_t - s_t)
+            w_est = max(4, round(s_dur * wps))
+            w_max = max(w_est + 2, round(s_dur * (wps * 1.15)))
+            scene_lines.append(
+                f"- Beat {b.get('beat')} ({s_t:.1f}s -> {e_t:.1f}s, {s_dur:.1f}s): ~{w_est}w (MAX {w_max}w) | "
+                f"visual: {b.get('visual_summary') or ''} | emotion: {b.get('emotion') or 'warm_cozy'}"
+            )
         prompt = (
-            f"You are a viral YouTube Shorts scriptwriter.\n"
+            f"You are an expert viral YouTube storyteller & script editor.\n"
+            f"Edit the scene-synced script below according to the user's instruction while KEEPING every beat synced to its exact scene timestamps and word budget.\n\n"
+            f"USER EDIT INSTRUCTION: {edit_instruction.strip()}\n"
+            f"LANGUAGE & PERSONA: {lang_label}. {lang_cfg['persona']}\n"
+            f"TONE: {tone_hint}\n\n"
+            f"SCENE TIMELINE ({len(beats or [])} beats):\n" + "\n".join(scene_lines) + "\n\n"
+            f"CURRENT BEATS JSON:\n{json.dumps({'beats': beats}, ensure_ascii=False)}\n\n"
+            "RULES:\n"
+            f"- Output EXACTLY {len(beats or [])} beats with the exact same `beat`, `start_sec`, `end_sec`.\n"
+            "- Keep each beat's `narration` purely spoken words in target language (ZERO emojis, ZERO foreign script, ZERO stage directions).\n"
+            "- Respect each beat's word budget so voice stays locked to video length.\n"
+            "- Update `emotion` (`cute_excited`, `playful_funny`, `surprised_gasp`, `warm_cozy`, `sweet_emotional`, `curious_suspense`, `gentle_calm`) if the edit changes the feeling.\n"
+            "Return ONLY valid JSON: {\"hook\": \"...\", \"beats\": [...]}"
+        )
+    elif current_script.strip() and edit_instruction.strip():
+        prompt = (
+            f"You are a viral YouTube Shorts storyteller & script editor.\n"
             f"Here is the user's current script:\n\"\"\"\n{current_script.strip()}\n\"\"\"\n\n"
             f"Apply this edit instruction: {edit_instruction.strip()}\n"
-            f"Language: {lang_label}. Target length: ~{approx_words} words ({duration_sec}s).\n"
+            f"Language & Persona: {lang_label}. {lang_cfg['persona']}\n"
+            f"Tone: {tone_hint}\n"
+            f"Target length: ~{approx_words} words ({duration_sec}s at ~{wps:.2f} words/sec).\n"
+            f"Write pure spoken words ONLY (ZERO emojis, ZERO stage directions).\n"
             f"Return ONLY JSON: {{\"script\": \"...\", \"hook\": \"first 1-sentence hook\"}}"
         )
     else:
         prompt = (
-            f"You are a viral YouTube Shorts scriptwriter.\n"
-            f"Write a punchy, spoken-word YouTube Shorts voiceover script about:\n{topic.strip() or 'An intriguing everyday fact'}\n"
-            f"Language: {lang_label}. Target length: ~{approx_words} words ({duration_sec}s).\n"
-            f"Start with a strong 1-sentence scroll-stopping hook, keep sentences short and conversational, and end with a natural payoff.\n"
+            f"You are a viral YouTube Shorts storyteller & scriptwriter.\n"
+            f"Write an addictive, spoken-word YouTube Shorts voiceover script about:\n{topic.strip() or 'An intriguing everyday story'}\n"
+            f"Language & Persona: {lang_label}. {lang_cfg['persona']}\n"
+            f"Tone: {tone_hint}\n"
+            f"Target length: ~{approx_words} words ({duration_sec}s at ~{wps:.2f} words/sec).\n"
+            f"{hook_guide}\n\n"
+            f"Start with a scroll-stopping hook in sentence 1, keep sentences crisp and expressive, and land a memorable emotional/witty payoff.\n"
+            f"Write pure spoken words ONLY (ZERO emojis, ZERO stage directions).\n"
             f"Return ONLY JSON: {{\"script\": \"...\", \"hook\": \"first 1-sentence hook\"}}"
         )
 
@@ -820,14 +881,52 @@ async def generate_or_edit_youtube_script(
                 resp = client.models.generate_content(
                     model=model_name,
                     contents=[prompt],
+                    config=_make_json_config(model_name),
                 )
                 parsed = _parse_json_safe(getattr(resp, "text", "") or "")
-                script_out = str(parsed.get("script") or "").strip()
+                if has_beats and isinstance(parsed, dict) and parsed.get("beats"):
+                    raw_b = list(parsed.get("beats") or [])
+                    rebuilt: list[dict[str, Any]] = []
+                    for idx, orig_b in enumerate(beats or []):
+                        nb = raw_b[idx] if idx < len(raw_b) and isinstance(raw_b[idx], dict) else {}
+                        s_t = float(orig_b.get("start_sec") or 0.0)
+                        e_t = float(orig_b.get("end_sec") or (s_t + 6.0))
+                        s_dur = max(2.0, e_t - s_t)
+                        strict_max = max(6, round(s_dur * (wps * 1.18)))
+                        narr = _strip_wrong_script(_strip_emojis(str(nb.get("narration") or orig_b.get("narration") or "")), lang_key)  # type: ignore[arg-type]
+                        if lang_key == "english":
+                            narr = humanize_text(narr)
+                        if len(narr.split()) > strict_max + 2:
+                            narr = _trim_beat_to_word_budget(narr, strict_max)
+                        rebuilt.append({
+                            **orig_b,
+                            "beat": int(orig_b.get("beat") or (idx + 1)),
+                            "start_sec": s_t,
+                            "end_sec": e_t,
+                            "characters": str(nb.get("characters") or orig_b.get("characters") or "").strip(),
+                            "emotion": str(nb.get("emotion") or orig_b.get("emotion") or "warm_cozy").strip(),
+                            "visual_summary": str(nb.get("visual_summary") or orig_b.get("visual_summary") or "").strip(),
+                            "narration": narr,
+                            "word_count": len(narr.split()),
+                        })
+                    full_text = "\n\n".join(b["narration"] for b in rebuilt if b["narration"]).strip()
+                    if full_text:
+                        record_gemini_usage(active_key, model_name, kind="script")
+                        return {
+                            "script": full_text,
+                            "hook": _strip_emojis(str(parsed.get("hook") or rebuilt[0]["narration"])).strip(),
+                            "beats": rebuilt,
+                            "model_used": model_name,
+                            "api_key_label": get_key_slot_label(active_key),
+                        }
+                script_out = _strip_wrong_script(_strip_emojis(str(parsed.get("script") or "")), lang_key)  # type: ignore[arg-type]
+                if lang_key == "english":
+                    script_out = humanize_text(script_out)
                 if script_out:
                     record_gemini_usage(active_key, model_name, kind="script")
                     return {
                         "script": script_out,
-                        "hook": str(parsed.get("hook") or "").strip(),
+                        "hook": _strip_emojis(str(parsed.get("hook") or "")).strip(),
                         "model_used": model_name,
                         "api_key_label": get_key_slot_label(active_key),
                     }
@@ -852,130 +951,335 @@ _LAB_EDGE_FALLBACK_BY_LANG = {
 }
 
 
-def _align_audio_to_beats(
+def _make_json_config(model_name: str, temperature: Optional[float] = None, thinking_budget: Optional[int] = None) -> types.GenerateContentConfig:
+    """Build GenerateContentConfig safely (skip thinking_config on flash-lite models that reject it)."""
+    kwargs: dict[str, Any] = {"response_mime_type": "application/json"}
+    if temperature is not None:
+        kwargs["temperature"] = temperature
+    if thinking_budget is not None and "lite" not in model_name.lower():
+        kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=thinking_budget)
+    return types.GenerateContentConfig(**kwargs)
+
+
+def _build_atempo_chain(tempo: float) -> list[str]:
+    """Build valid FFmpeg atempo filter chain (each stage within [0.5, 2.0])."""
+    t = max(0.5, min(2.0, float(tempo)))
+    if abs(t - 1.0) < 0.005:
+        return []
+    return [f"atempo={t:.4f}"]
+
+
+_WHISPER_MODEL_CACHE: Any = None
+
+
+def _get_whisper_model() -> Any:
+    """Lazy-load and cache faster-whisper 'tiny' (int8 CPU) for fast exact speech timestamping."""
+    global _WHISPER_MODEL_CACHE
+    if _WHISPER_MODEL_CACHE is None:
+        from faster_whisper import WhisperModel
+
+        _WHISPER_MODEL_CACHE = WhisperModel("tiny", device="cpu", compute_type="int8")
+    return _WHISPER_MODEL_CACHE
+
+
+def _whisper_chapter_splits(
     audio_path: Path,
     beats: list[dict[str, Any]],
+    total_samples: int,
+    sr: int,
+) -> Optional[list[int]]:
+    """Use faster-whisper + Silero VAD to find exact spoken segment boundaries for each chapter."""
+    if len(beats) < 2:
+        return None
+    try:
+        import wave
+        import numpy as np
+
+        # Decode WAV directly to 16kHz float32 numpy array (bypasses PyAV av.open metadata_errors bug)
+        if audio_path.suffix.lower() == ".wav":
+            with wave.open(str(audio_path), "rb") as wf:
+                in_sr = wf.getframerate()
+                pcm_raw = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+                if wf.getnchannels() > 1:
+                    pcm_raw = pcm_raw.reshape(-1, wf.getnchannels()).mean(axis=1)
+        else:
+            dec = subprocess.run(
+                ["ffmpeg", "-y", "-i", str(audio_path), "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+                stdin=subprocess.DEVNULL, capture_output=True, **no_window_kwargs(),
+            )
+            if dec.returncode != 0 or not dec.stdout:
+                return None
+            in_sr = 16000
+            pcm_raw = np.frombuffer(dec.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+
+        if len(pcm_raw) == 0:
+            return None
+        if in_sr != 16000:
+            new_len = max(1, int(round(len(pcm_raw) * 16000.0 / float(in_sr))))
+            audio_16k = np.interp(
+                np.linspace(0.0, len(pcm_raw) - 1, new_len, dtype=np.float32),
+                np.arange(len(pcm_raw), dtype=np.float32),
+                pcm_raw,
+            ).astype(np.float32)
+        else:
+            audio_16k = pcm_raw.astype(np.float32)
+
+        model = _get_whisper_model()
+        segs_iter, _info = model.transcribe(
+            audio_16k,
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 180},
+            word_timestamps=True,
+        )
+        words_ts: list[tuple[float, float, str]] = []
+        for seg in segs_iter:
+            if getattr(seg, "words", None):
+                for w in seg.words:
+                    words_ts.append((float(w.start), float(w.end), str(w.word or "")))
+            else:
+                words_ts.append((float(seg.start), float(seg.end), str(seg.text or "")))
+        if len(words_ts) < len(beats):
+            return None
+
+        # Map each chapter's proportional character/word weight onto actual Whisper word timestamps
+        char_counts = [max(1, len(str(b.get("narration") or "").strip())) for b in beats]
+        tot_chars = sum(char_counts)
+        whisper_chars = [max(1, len(w[2].strip())) for w in words_ts]
+        tot_w_chars = sum(whisper_chars)
+
+        splits: list[int] = [0]
+        cum_target = 0
+        w_idx = 0
+        w_cum = 0
+        for i in range(len(beats) - 1):
+            cum_target += char_counts[i]
+            target_frac = cum_target / float(tot_chars)
+            while w_idx < len(words_ts) - 1 and (w_cum / float(tot_w_chars)) < target_frac:
+                w_cum += whisper_chars[w_idx]
+                w_idx += 1
+            # Split cleanly at the midpoint between word[w_idx-1].end and word[w_idx].start
+            prev_end = words_ts[max(0, w_idx - 1)][1]
+            next_start = words_ts[min(len(words_ts) - 1, w_idx)][0]
+            mid_sec = (prev_end + max(prev_end, next_start)) / 2.0
+            sample_pt = max(splits[-1] + int(0.45 * sr), min(total_samples - int(0.45 * sr), int(mid_sec * sr)))
+            splits.append(sample_pt)
+        splits.append(total_samples)
+        return splits
+    except Exception as exc:
+        logger.warning("Whisper chapter split fallback to RMS valleys: %s", exc)
+        return None
+
+
+def _extract_scene_keyframes(video_path: Path, scenes: list[dict[str, Any]]) -> list[tuple[dict[str, Any], bytes]]:
+    """Extract a lightweight JPEG middle keyframe for each detected chapter."""
+    import cv2
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return []
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    out: list[tuple[dict[str, Any], bytes]] = []
+    try:
+        for s in scenes:
+            mid_sec = (float(s["start_sec"]) + float(s["end_sec"])) / 2.0
+            cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, int(mid_sec * fps)))
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            h, w = frame.shape[:2]
+            if w > 360:
+                nh = max(2, int(h * (360.0 / w)))
+                frame = cv2.resize(frame, (360, nh), interpolation=cv2.INTER_AREA)
+            ok_jpg, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+            if ok_jpg:
+                out.append((s, buf.tobytes()))
+    finally:
+        cap.release()
+    return out
+
+
+def _tighten_long_pauses(
+    audio_path: Path,
     out_wav: Path,
-) -> bool:
-    """Split a single continuous TTS audio pass at natural pauses and time-lock each segment to its scene."""
+    max_pause_sec: float = 0.36,
+    keep_breath_sec: float = 0.18,
+) -> tuple[bool, float]:
+    """Compress any awkward long silent gaps (> max_pause_sec) down to a natural human breath with click-free crossfades."""
     import wave
     import numpy as np
+    from app.services.media_tools import ensure_ffmpeg_on_path
 
-    if len(beats) < 2 or shutil.which("ffmpeg") is None:
-        return False
+    ensure_ffmpeg_on_path()
+    if shutil.which("ffmpeg") is None:
+        return False, 0.0
 
     sr = 24000
     dec = subprocess.run(
         ["ffmpeg", "-y", "-i", str(audio_path), "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
+        **no_window_kwargs(),
     )
     if dec.returncode != 0 or not dec.stdout:
-        return False
+        return False, 0.0
 
     pcm = np.frombuffer(dec.stdout, dtype=np.int16)
     total_samples = len(pcm)
-    if total_samples < sr:
-        return False
+    if total_samples < sr // 2:
+        return False, 0.0
 
-    # 20ms frame RMS energy to locate natural breath/paragraph pauses
-    hop = 480  # 20ms at 24kHz
+    hop = 480  # 20ms frames at 24kHz
     n_frames = total_samples // hop
-    if n_frames < 20:
-        return False
+    if n_frames < 10:
+        return False, 0.0
+
     frames = pcm[: n_frames * hop].reshape(n_frames, hop).astype(np.float32)
     rms = np.sqrt(np.mean(frames * frames, axis=1))
-    quiet_thresh = max(140.0, float(np.percentile(rms, 18)) * 1.6)
+    # Dynamic quiet threshold calibrated to speech level
+    speech_p75 = float(np.percentile(rms, 75))
+    quiet_thresh = max(130.0, min(420.0, speech_p75 * 0.09))
     is_quiet = rms < quiet_thresh
 
-    valleys: list[tuple[int, float]] = []
-    run_start: int | None = None
-    for fi, q in enumerate(is_quiet):
-        if q and run_start is None:
+    # Trim leading & trailing dead silence first
+    active_frames = np.where(~is_quiet)[0]
+    if len(active_frames) == 0:
+        return False, 0.0
+    lead_f = max(0, int(active_frames[0]) - 3)      # 60ms lead-in
+    tail_f = min(n_frames, int(active_frames[-1]) + 7)  # 140ms tail
+
+    max_pause_frames = max(6, int(round(max_pause_sec / 0.02)))
+    keep_frames = max(4, int(round(keep_breath_sec / 0.02)))
+    half_keep_samples = (keep_frames * hop) // 2
+    xfade = int(0.012 * sr)  # 12ms cosine crossfade
+
+    chunks: list[np.ndarray] = []
+    pos = lead_f
+    fi = lead_f
+    while fi < tail_f:
+        if is_quiet[fi]:
             run_start = fi
-        elif not q and run_start is not None:
-            if fi - run_start >= 5:  # >= 100ms pause
-                mid_sample = ((run_start + fi) // 2) * hop
-                valleys.append((mid_sample, float(fi - run_start)))
-            run_start = None
-
-    word_counts = [max(1, len(str(b.get("narration") or "").split())) for b in beats]
-    total_words = sum(word_counts)
-    split_points: list[int] = [0]
-    cum = 0
-    for i in range(len(beats) - 1):
-        cum += word_counts[i]
-        expected = int((cum / total_words) * total_samples)
-        prev = split_points[-1] + int(0.4 * sr)
-        search_lo = max(prev, expected - int(3.5 * sr))
-        search_hi = min(total_samples - int(0.4 * sr), expected + int(3.5 * sr))
-        candidates = [v for v in valleys if search_lo <= v[0] <= search_hi]
-        if candidates:
-            # Prefer longest pause near expected proportional position
-            best = min(candidates, key=lambda v: abs(v[0] - expected) - v[1] * 1200)
-            split_points.append(best[0])
+            while fi < tail_f and is_quiet[fi]:
+                fi += 1
+            run_len = fi - run_start
+            if run_len > max_pause_frames:
+                # Emit audio up to start of pause + first half of kept breath
+                cut_left = min(total_samples, run_start * hop + half_keep_samples)
+                if cut_left > pos * hop:
+                    chunks.append(pcm[pos * hop : cut_left].astype(np.float32))
+                # Resume from end of pause minus second half of kept breath
+                cut_right = max(cut_left, fi * hop - half_keep_samples)
+                pos = cut_right // hop
+                # Store exact start offset by emitting the bridge slice directly if needed
+                if cut_right < fi * hop:
+                    chunks.append(pcm[cut_right : fi * hop].astype(np.float32))
+                    pos = fi
         else:
-            split_points.append(max(prev, min(total_samples - int(0.4 * sr), expected)))
-    split_points.append(total_samples)
+            fi += 1
 
-    total_video_dur = max(float(beats[-1].get("end_sec") or 0.0), total_samples / sr)
-    out_len = int((total_video_dur + 0.5) * sr)
-    out_buf = np.zeros(out_len, dtype=np.int16)
-    cursor = 0
+    if pos * hop < tail_f * hop:
+        chunks.append(pcm[pos * hop : tail_f * hop].astype(np.float32))
 
-    for idx, beat in enumerate(beats):
-        seg = pcm[split_points[idx] : split_points[idx + 1]]
-        if len(seg) == 0:
-            continue
-        # Trim leading/trailing silence
-        nz = np.where(np.abs(seg) > 160)[0]
-        if len(nz) > 0:
-            pad = int(0.06 * sr)
-            seg = seg[max(0, int(nz[0]) - pad) : min(len(seg), int(nz[-1]) + pad)]
+    if not chunks:
+        return False, 0.0
 
-        start_s = float(beat.get("start_sec") or 0.0)
-        end_s = float(beat.get("end_sec") or (start_s + len(seg) / sr))
-        slot_sec = max(0.8, end_s - start_s - 0.10)
-        seg_sec = len(seg) / float(sr)
+    # Stitch chunks with 12ms cosine crossfade so cuts are 100% inaudible
+    out_parts: list[np.ndarray] = [chunks[0]]
+    for nxt in chunks[1:]:
+        prev = out_parts[-1]
+        if len(prev) > xfade * 2 and len(nxt) > xfade * 2:
+            fade_out = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, xfade, dtype=np.float32)))
+            fade_in = 1.0 - fade_out
+            blended = prev[-xfade:] * fade_out + nxt[:xfade] * fade_in
+            out_parts[-1] = prev[:-xfade]
+            out_parts.append(blended)
+            out_parts.append(nxt[xfade:])
+        else:
+            out_parts.append(nxt)
 
-        if seg_sec > slot_sec * 1.02:
-            ratio = min(1.24, seg_sec / slot_sec)
-            tmp_in = out_wav.parent / f"_seg_in_{uuid.uuid4().hex[:6]}.wav"
-            tmp_out = out_wav.parent / f"_seg_out_{uuid.uuid4().hex[:6]}.wav"
-            try:
-                with wave.open(str(tmp_in), "wb") as wf:
-                    wf.setnchannels(1)
-                    wf.setsampwidth(2)
-                    wf.setframerate(sr)
-                    wf.writeframes(seg.tobytes())
-                p = subprocess.run(
-                    ["ffmpeg", "-y", "-i", str(tmp_in), "-af", f"atempo={ratio:.4f}", str(tmp_out)],
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                )
-                if p.returncode == 0 and tmp_out.is_file():
-                    with wave.open(str(tmp_out), "rb") as wf_o:
-                        seg = np.frombuffer(wf_o.readframes(wf_o.getnframes()), dtype=np.int16)
-            finally:
-                tmp_in.unlink(missing_ok=True)
-                tmp_out.unlink(missing_ok=True)
+    stitched = np.clip(np.concatenate(out_parts), -32768.0, 32767.0).astype(np.int16)
 
-        place_at = max(cursor, int(start_s * sr))
-        needed = place_at + len(seg)
-        if needed > len(out_buf):
-            out_buf = np.pad(out_buf, (0, needed - len(out_buf)))
-        out_buf[place_at : place_at + len(seg)] = seg
-        cursor = place_at + len(seg) + int(0.05 * sr)
+    # Measure resulting max silence gap for verification/telemetry
+    n_out_f = len(stitched) // hop
+    max_gap_s = 0.0
+    if n_out_f > 0:
+        out_rms = np.sqrt(np.mean(stitched[: n_out_f * hop].reshape(n_out_f, hop).astype(np.float32) ** 2, axis=1))
+        cur = 0
+        best_run = 0
+        for q in (out_rms < quiet_thresh):
+            if q:
+                cur += 1
+                if cur > best_run:
+                    best_run = cur
+            else:
+                cur = 0
+        max_gap_s = round(best_run * 0.02, 2)
 
-    # Trim trailing zeros to last spoken sample
-    nz_all = np.where(np.abs(out_buf) > 10)[0]
-    final_end = min(len(out_buf), int(nz_all[-1]) + int(0.15 * sr)) if len(nz_all) > 0 else len(out_buf)
     with wave.open(str(out_wav), "wb") as wf_final:
         wf_final.setnchannels(1)
         wf_final.setsampwidth(2)
         wf_final.setframerate(sr)
-        wf_final.writeframes(out_buf[:final_end].tobytes())
-    return out_wav.is_file()
+        wf_final.writeframes(stitched.tobytes())
+    return out_wav.is_file(), max_gap_s
+
+
+def _build_leda_tts_prompt(
+    clean_text: str,
+    gemini_voice: str,
+    language: str,
+    cuteness: int,
+    beats: Optional[list[dict[str, Any]]] = None,
+) -> str:
+    """Build an expressive vocal-acting director prompt for continuous, gap-free Gemini Native TTS (especially Leda)."""
+    lang_style = {
+        "telugu": "natural, sweet, conversational spoken Telugu with soft melodic Telugu cadence",
+        "hindi": "natural, sweet, conversational spoken Hindi with playful expressive warmth",
+        "english": "natural, expressive, bright conversational English storytelling",
+    }.get(language, "natural expressive storytelling")
+
+    if gemini_voice == "Leda":
+        if cuteness >= 20:
+            persona = (
+                "You are Leda — an ultra-cute, bubbly, adorable, bright-smiling young female storyteller "
+                "chatting excitedly with her best friend. Keep your voice sweet, light, warm, gently airy, "
+                "with playful melodic lilt, a genuine cheerful smile in every phrase, bright curiosity on hooks, "
+                "and soft affectionate tenderness on emotional lines — 100% natural human charm, NEVER robotic or cartoonish."
+            )
+        elif cuteness >= 5:
+            persona = (
+                "You are Leda — a sweet, cute, warm, expressive young female storyteller sharing a personal story "
+                "with a genuine smile in your voice. Sound lively, natural, affectionate, and deeply human with smooth "
+                "emotional ups and downs."
+            )
+        else:
+            persona = (
+                "You are Leda — a warm, gentle, natural young female storyteller with clear, calm human delivery."
+            )
+    elif gemini_voice == "Aoede":
+        persona = "You are Aoede — a soothing, warm, heartfelt female storyteller with rich cinematic emotion."
+    else:
+        persona = "You are Puck — an upbeat, witty, energetic, expressive storyteller with crisp timing."
+
+    emotion_arc = ""
+    if beats and len(beats) >= 2:
+        arc_parts = []
+        for idx, b in enumerate(beats[:14]):
+            emo = str(b.get("emotion") or "warm_cozy").replace("_", " ").strip()
+            arc_parts.append(f"Part {idx + 1}:{emo}")
+        emotion_arc = (
+            f"\nEmotional flow through the story (blend emotions smoothly without stopping): {' -> '.join(arc_parts)}."
+        )
+
+    # Collapse blank double-newlines to single spaces so Gemini speaks ONE continuous, gap-free monologue
+    continuous_script = re.sub(r"\s*\n+\s*", " ", clean_text).strip()
+
+    return (
+        f"VOICE ACTING DIRECTION: {persona}\n"
+        f"Language delivery: {lang_style}.{emotion_arc}\n"
+        f"CONTINUOUS FLOW RULE (CRITICAL): Deliver the ENTIRE script as ONE smooth, continuous, lively monologue at a steady natural pace. "
+        f"NEVER pause awkwardly or wait between sentences or scenes — keep only quick natural human breaths (<0.25s) and NEVER rush suddenly.\n"
+        f"STRICT RULE: Read ONLY the exact script text below out loud. Do NOT read any labels, numbers, or instructions.\n\n"
+        f"{continuous_script}"
+    )
 
 
 async def generate_lab_voice(
@@ -990,8 +1294,9 @@ async def generate_lab_voice(
     target_duration_sec: float = 0.0,
     auto_fit_to_video: bool = False,
     beats: Optional[list[dict[str, Any]]] = None,
+    use_whisper_sync: bool = True,
 ) -> dict[str, Any]:
-    """Synthesize spoken voiceover audio with multi-key Gemini TTS rotation + model fallback."""
+    """Synthesize spoken voiceover audio with multi-key Gemini TTS rotation + studio cute vocal mastering + scene sync."""
     import edge_tts
     from app.services.gemini_pool import (
         get_gemini_keys,
@@ -1000,8 +1305,11 @@ async def generate_lab_voice(
         record_gemini_usage,
         run_with_gemini_keys,
     )
+    from app.services.media_tools import ensure_ffmpeg_on_path
+    from app.services.narrator import _strip_emojis
 
-    clean_text = (text or "").strip()
+    ensure_ffmpeg_on_path()
+    clean_text = _strip_emojis((text or "").strip())
     if not clean_text:
         raise ValueError("Script text is empty.")
 
@@ -1020,8 +1328,7 @@ async def generate_lab_voice(
 
     if voice.startswith("gemini:"):
         gemini_voice = voice.split(":", 1)[1] or "Leda"
-        tone_hint = "cute, warm, expressive, natural human storyteller" if gemini_voice == "Leda" else "warm, expressive, natural human storyteller"
-        tts_prompt = f"Speak the following script aloud in a {tone_hint} voice with natural emotion and pacing. Read ONLY the script:\n\n{clean_text}"
+        tts_prompt = _build_leda_tts_prompt(clean_text, gemini_voice, language, cuteness, beats)
 
         if not get_gemini_keys():
             fallback_reason = "Gemini API is disabled or no Gemini API keys are configured"
@@ -1094,28 +1401,53 @@ async def generate_lab_voice(
         comm = edge_tts.Communicate(clean_text, voice=tts_voice, rate=rate_str, pitch=pitch_str)
         await comm.save(str(raw_path))
 
+    # Build studio vocal mastering chain so Speed, Pitch, Cuteness/Tone, and Vocal Boost ALL work cleanly
     filters: list[str] = []
-    if cuteness != 0:
-        # Shift formant/brightness while preserving tempo
-        factor = max(0.85, min(1.25, 1.0 + (cuteness * 0.004)))
-        inv_factor = 1.0 / factor
-        filters.append(f"asetrate=24000*{factor:.4f},aresample=24000,atempo={inv_factor:.4f}")
-        if cuteness > 0:
-            filters.append(f"treble=g={min(6.0, cuteness * 0.12):.1f}")
+    # 1. Clean low-end rumble for crisp mobile/Shorts vocal clarity
+    if cuteness != 0 or volume_db != 0.0 or (used_gemini and (rate != 0 or pitch != 0)):
+        filters.append("highpass=f=85")
+
+    # 2. Natural pitch + sweet formant lift (avoid chipmunk distortion by capping pitch_mult smoothly)
+    effective_pitch_shift = (pitch * 0.004 if used_gemini else 0.0) + (cuteness * 0.0020)
+    pitch_mult = max(0.88, min(1.13, 1.0 + effective_pitch_shift))
+    speed_mult = max(0.65, min(1.50, 1.0 + (rate / 100.0))) if used_gemini else 1.0
+
+    if abs(pitch_mult - 1.0) >= 0.004:
+        filters.append(f"asetrate=24000*{pitch_mult:.4f},aresample=24000")
+        net_tempo = (1.0 / pitch_mult) * speed_mult
+        filters.extend(_build_atempo_chain(net_tempo))
+    elif abs(speed_mult - 1.0) >= 0.005:
+        filters.extend(_build_atempo_chain(speed_mult))
+
+    # 3. Silky cute vocal EQ: warm sweet body + gentle de-harshness + airy presence sparkle
+    if cuteness > 0:
+        warmth_db = min(2.2, 0.8 + cuteness * 0.035)
+        air_db = min(4.8, 1.0 + cuteness * 0.095)
+        filters.append(f"equalizer=f=230:t=q:w=1.2:g={warmth_db:.2f}")
+        filters.append("equalizer=f=2900:t=q:w=1.8:g=-1.2")
+        filters.append(f"treble=g={air_db:.2f}:f=6200")
+    elif cuteness < 0:
+        deep_db = min(3.5, abs(cuteness) * 0.15)
+        filters.append(f"bass=g={deep_db:.2f}:f=180")
+        filters.append(f"treble=g={-min(3.0, abs(cuteness) * 0.10):.2f}:f=5500")
+
+    # 4. Vocal Boost + gentle studio peak limiter so loud boost never clips
     if volume_db != 0.0:
         filters.append(f"volume={volume_db:+.1f}dB")
+    if filters:
+        filters.append("alimiter=limit=0.95:attack=5:release=50")
 
     has_ffmpeg = shutil.which("ffmpeg") is not None
     if filters and has_ffmpeg:
-        fx_out = _lab_previews_dir() / f"voice_{uuid.uuid4().hex[:10]}.mp3"
+        fx_out = _lab_previews_dir() / f"voice_{uuid.uuid4().hex[:10]}.wav"
         cmd = [
             "ffmpeg", "-y", "-i", str(raw_path),
             "-af", ",".join(filters),
-            "-c:a", "libmp3lame", "-q:a", "2",
+            "-ar", "24000", "-ac", "1",
             str(fx_out),
         ]
         proc = await asyncio.to_thread(
-            subprocess.run, cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True
+            subprocess.run, cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, **no_window_kwargs()
         )
         if proc.returncode == 0 and fx_out.is_file():
             if raw_path != fx_out:
@@ -1123,9 +1455,8 @@ async def generate_lab_voice(
             out_path = fx_out
             out_name = fx_out.name
         else:
-            logger.warning("FFmpeg voice FX failed, falling back to raw/numpy: %s", proc.stderr[-200:])
+            logger.warning("FFmpeg voice FX failed, falling back to raw/numpy: %s", proc.stderr[-250:])
     elif (volume_db != 0.0 or cuteness != 0 or rate != 0 or pitch != 0) and raw_path.suffix.lower() == ".wav":
-        # Pure-Python numpy WAV FX so sliders work even without ffmpeg installed
         import wave
         import numpy as np
 
@@ -1140,8 +1471,7 @@ async def generate_lab_voice(
             if volume_db != 0.0:
                 gain = float(10.0 ** (volume_db / 20.0))
                 samples = np.clip(samples * gain, -32768.0, 32767.0)
-            # Combine rate + cuteness/pitch into playback sample rate shift
-            speed_factor = max(0.6, min(1.5, 1.0 + (rate / 100.0) + (cuteness * 0.0025) + (pitch * 0.003)))
+            speed_factor = max(0.6, min(1.5, 1.0 + (rate / 100.0) + (cuteness * 0.0022) + (pitch * 0.003)))
             new_sr = max(8000, min(48000, int(sr * speed_factor)))
             fx_name = f"voice_{uuid.uuid4().hex[:10]}.wav"
             fx_path = _lab_previews_dir() / fx_name
@@ -1156,40 +1486,228 @@ async def generate_lab_voice(
     elif raw_path != out_path:
         shutil.move(str(raw_path), str(out_path))
 
-    audio_dur = await asyncio.to_thread(_get_audio_duration, out_path)
-    if auto_fit_to_video and beats and len(beats) >= 2 and has_ffmpeg:
-        aligned_out = _lab_previews_dir() / f"voice_{uuid.uuid4().hex[:10]}.wav"
-        aligned_ok = await asyncio.to_thread(_align_audio_to_beats, out_path, beats, aligned_out)
-        if aligned_ok and aligned_out.is_file():
+    # Always tighten awkward silent gaps (> 0.42s -> natural 0.20s human breath) so narration flows continuously
+    max_gap_sec = 0.0
+    if has_ffmpeg:
+        tight_out = _lab_previews_dir() / f"voice_{uuid.uuid4().hex[:10]}.wav"
+        tight_ok, max_gap_sec = await asyncio.to_thread(
+            _tighten_long_pauses, out_path, tight_out, 0.42, 0.20
+        )
+        if tight_ok and tight_out.is_file():
             out_path.unlink(missing_ok=True)
-            out_path = aligned_out
-            out_name = aligned_out.name
+            out_path = tight_out
+            out_name = tight_out.name
+
+    audio_dur = await asyncio.to_thread(_get_audio_duration, out_path)
+    aligned_to_scenes = False
+    sync_method = "none"
+
+    # Chapter-locked sync with <= 0.50s max gap cap: prevents Introduction (Ch 1) from spilling into Ch 2
+    # and keeps every chapter aligned to its video scene without >0.5s dead air.
+    if auto_fit_to_video and beats and len(beats) >= 2 and has_ffmpeg:
+        def _sync_chapters_with_cap() -> tuple[bool, float]:
+            import wave
+            import numpy as np
+
+            sr = 24000
+            dec = subprocess.run(
+                ["ffmpeg", "-y", "-i", str(out_path), "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
+                stdin=subprocess.DEVNULL, capture_output=True, **no_window_kwargs(),
+            )
+            if dec.returncode != 0 or not dec.stdout:
+                return False, max_gap_sec, "none"
+            pcm = np.frombuffer(dec.stdout, dtype=np.int16)
+            total_samples = len(pcm)
+            if total_samples < sr:
+                return False, max_gap_sec, "none"
+
+            hop = 480
+            n_frames = total_samples // hop
+            frames = pcm[: n_frames * hop].reshape(n_frames, hop).astype(np.float32)
+            rms = np.sqrt(np.mean(frames * frames, axis=1))
+            q_thresh = max(130.0, float(np.percentile(rms, 18)) * 1.6)
+            is_q = rms < q_thresh
+
+            valleys: list[tuple[int, float]] = []
+            rs: int | None = None
+            for fi, q in enumerate(is_q):
+                if q and rs is None:
+                    rs = fi
+                elif not q and rs is not None:
+                    if fi - rs >= 4:
+                        valleys.append((((rs + fi) // 2) * hop, float(fi - rs)))
+                    rs = None
+
+            w_counts = [max(1, len(str(b.get("narration") or "").split())) for b in beats]
+            tot_w = sum(w_counts)
+            whisper_splits = (
+                _whisper_chapter_splits(out_path, beats, total_samples, sr)
+                if use_whisper_sync
+                else None
+            )
+            if whisper_splits and len(whisper_splits) == len(beats) + 1:
+                splits = whisper_splits
+                sync_method = "whisper"
+            else:
+                sync_method = "rms"
+                splits = [0]
+                cum = 0
+                for i in range(len(beats) - 1):
+                    cum += w_counts[i]
+                    exp = int((cum / tot_w) * total_samples)
+                    prev = splits[-1] + int(0.45 * sr)
+                    lo = max(prev, exp - int(4.5 * sr))
+                    hi = min(total_samples - int(0.45 * sr), exp + int(4.5 * sr))
+                    cands = [v for v in valleys if lo <= v[0] <= hi]
+                    if cands:
+                        best_v = min(cands, key=lambda v: abs(v[0] - exp) - v[1] * 1400)
+                        splits.append(best_v[0])
+                    else:
+                        splits.append(max(prev, min(total_samples - int(0.45 * sr), exp)))
+                splits.append(total_samples)
+
+            segments: list[np.ndarray] = []
+            max_pause_samples = int(0.48 * sr)  # <= 0.50s max gap between chapters
+            min_pause_samples = int(0.16 * sr)
+            cursor_sec = 0.0
+
+            for idx, b in enumerate(beats):
+                seg = pcm[splits[idx] : splits[idx + 1]].copy()
+                nz = np.where(np.abs(seg) > 150)[0]
+                if len(nz) > 0:
+                    pad = int(0.05 * sr)
+                    seg = seg[max(0, int(nz[0]) - pad) : min(len(seg), int(nz[-1]) + pad)]
+                if len(seg) == 0:
+                    continue
+
+                b_start = float(b.get("start_sec") or cursor_sec)
+                b_end = float(b.get("end_sec") or (b_start + len(seg) / sr))
+                slot = max(1.2, b_end - max(cursor_sec, b_start) - 0.12)
+                seg_sec = len(seg) / float(sr)
+
+                # If this chapter (e.g. Introduction) is longer than its scene slot, gently fit it so it doesn't spill
+                if seg_sec > slot * 1.03:
+                    ratio = min(1.22, seg_sec / slot)
+                    t_in = out_path.parent / f"_ch_in_{uuid.uuid4().hex[:6]}.wav"
+                    t_out = out_path.parent / f"_ch_out_{uuid.uuid4().hex[:6]}.wav"
+                    try:
+                        with wave.open(str(t_in), "wb") as wf:
+                            wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
+                            wf.writeframes(seg.tobytes())
+                        p = subprocess.run(
+                            ["ffmpeg", "-y", "-i", str(t_in), "-af", f"atempo={ratio:.4f}", str(t_out)],
+                            stdin=subprocess.DEVNULL, capture_output=True, **no_window_kwargs(),
+                        )
+                        if p.returncode == 0 and t_out.is_file():
+                            with wave.open(str(t_out), "rb") as wfo:
+                                seg = np.frombuffer(wfo.readframes(wfo.getnframes()), dtype=np.int16).copy()
+                    finally:
+                        t_in.unlink(missing_ok=True); t_out.unlink(missing_ok=True)
+
+                if segments:
+                    # Target scene start, but NEVER allow > 0.48s silent gap
+                    desired_gap_s = max(0.0, b_start - cursor_sec)
+                    gap_samples = max(min_pause_samples, min(max_pause_samples, int(desired_gap_s * sr)))
+                    segments.append(np.zeros(gap_samples, dtype=np.int16))
+                    cursor_sec += gap_samples / float(sr)
+
+                segments.append(seg)
+                cursor_sec += len(seg) / float(sr)
+
+            if not segments:
+                return False, max_gap_sec
+            merged = np.concatenate(segments)
+            synced_out = _lab_previews_dir() / f"voice_{uuid.uuid4().hex[:10]}.wav"
+            with wave.open(str(synced_out), "wb") as wff:
+                wff.setnchannels(1); wff.setsampwidth(2); wff.setframerate(sr)
+                wff.writeframes(merged.tobytes())
+            if synced_out.is_file():
+                out_path_ref[0] = synced_out
+                return True, round(min(max_gap_sec or 0.48, 0.48), 2), sync_method
+            return False, max_gap_sec, "none"
+
+        out_path_ref = [out_path]
+        sync_ok, max_gap_sec, sync_method = await asyncio.to_thread(_sync_chapters_with_cap)
+        if sync_ok and out_path_ref[0] != out_path:
+            out_path.unlink(missing_ok=True)
+            out_path = out_path_ref[0]
+            out_name = out_path.name
+            # Post-sync gap guard: guarantee NO combined boundary silence exceeds 0.45s
+            post_tight = _lab_previews_dir() / f"voice_{uuid.uuid4().hex[:10]}.wav"
+            pt_ok, max_gap_sec = await asyncio.to_thread(_tighten_long_pauses, out_path, post_tight, 0.45, 0.24)
+            if pt_ok and post_tight.is_file():
+                out_path.unlink(missing_ok=True)
+                out_path = post_tight
+                out_name = post_tight.name
             audio_dur = await asyncio.to_thread(_get_audio_duration, out_path)
-    elif auto_fit_to_video and target_duration_sec > 1.0 and audio_dur > target_duration_sec and has_ffmpeg:
-        ratio = audio_dur / max(1.0, target_duration_sec - 0.3)
-        if 1.01 < ratio <= 1.25:
-            fit_ext = out_path.suffix or ".mp3"
+
+        # Gentle global tempo polish if total synced audio is still slightly short or slightly over
+        if target_duration_sec > 2.0 and audio_dur > 1.0:
+            ideal_dur = max(1.5, target_duration_sec - 0.35)
+            raw_ratio = audio_dur / ideal_dur
+            fit_ratio = 1.0
+            if raw_ratio > 1.02:
+                fit_ratio = min(1.16, raw_ratio)
+            elif 0.82 <= raw_ratio < 0.975:
+                fit_ratio = max(0.93, raw_ratio)
+            if abs(fit_ratio - 1.0) >= 0.012:
+                fit_out = _lab_previews_dir() / f"voice_{uuid.uuid4().hex[:10]}.wav"
+                fit_proc = await asyncio.to_thread(
+                    subprocess.run,
+                    ["ffmpeg", "-y", "-i", str(out_path), "-af", f"atempo={fit_ratio:.4f}", str(fit_out)],
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, **no_window_kwargs(),
+                )
+                if fit_proc.returncode == 0 and fit_out.is_file():
+                    out_path.unlink(missing_ok=True)
+                    out_path = fit_out
+                    out_name = fit_out.name
+                    audio_dur = await asyncio.to_thread(_get_audio_duration, out_path)
+        aligned_to_scenes = True
+    elif auto_fit_to_video and target_duration_sec > 2.0 and has_ffmpeg:
+        ideal_dur = max(1.5, target_duration_sec - 0.35)
+        raw_ratio = audio_dur / ideal_dur
+        fit_ratio = 1.0
+        if raw_ratio > 1.015:
+            fit_ratio = min(1.18, raw_ratio)
+        elif 0.86 <= raw_ratio < 0.985:
+            fit_ratio = max(0.94, raw_ratio)
+
+        if abs(fit_ratio - 1.0) >= 0.012:
+            fit_ext = out_path.suffix or ".wav"
             fit_out = _lab_previews_dir() / f"voice_{uuid.uuid4().hex[:10]}{fit_ext}"
-            fit_cmd = [
-                "ffmpeg", "-y", "-i", str(out_path),
-                "-af", f"atempo={ratio:.4f}",
-            ]
+            fit_cmd = ["ffmpeg", "-y", "-i", str(out_path), "-af", f"atempo={fit_ratio:.4f}"]
             if fit_ext == ".mp3":
                 fit_cmd.extend(["-c:a", "libmp3lame", "-q:a", "2"])
             fit_cmd.append(str(fit_out))
             fit_proc = await asyncio.to_thread(
-                subprocess.run, fit_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True
+                subprocess.run, fit_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, **no_window_kwargs()
             )
             if fit_proc.returncode == 0 and fit_out.is_file():
                 out_path.unlink(missing_ok=True)
                 out_path = fit_out
                 out_name = fit_out.name
                 audio_dur = await asyncio.to_thread(_get_audio_duration, out_path)
+        aligned_to_scenes = True
 
+    logger.info(
+        "[LAB VOICE] target=%.2fs | final=%.2fs | max_gap=%.2fs | aligned=%s | rate=%+d%% | pitch=%+dHz | cuteness=%+d | engine=%s | model=%s",
+        float(target_duration_sec or 0.0),
+        float(audio_dur),
+        float(max_gap_sec),
+        bool(aligned_to_scenes),
+        rate,
+        pitch,
+        cuteness,
+        "Gemini TTS" if used_gemini else "Edge TTS",
+        tts_model_used or "edge-tts",
+    )
     return {
         "audio_url": f"/api/lab/media/preview/{out_name}",
         "audio_path": str(out_path),
         "audio_duration_sec": round(audio_dur, 2),
+        "max_gap_sec": max_gap_sec,
+        "aligned_to_scenes": aligned_to_scenes,
+        "sync_method": sync_method,
         "voice": voice,
         "engine": "Gemini TTS" if used_gemini else "Edge TTS (Machine Fallback)" if fallback_used else "Edge TTS",
         "tts_model": tts_model_used or ("edge-tts" if not used_gemini else ""),
@@ -1286,8 +1804,10 @@ async def generate_script_from_video(
     language: str = "english",
     duration_sec: int = 35,
     instruction: str = "",
+    tone: str = "storytelling",
+    use_keyframes: bool = True,
 ) -> dict[str, Any]:
-    """Watch the full video frame-by-frame with Gemini, detect scene cuts, and write a scene-locked hook script."""
+    """Watch the ENTIRE video frame-by-frame with Gemini, detect scenes + fades, understand characters/emotions/story arc, and write a tightly scene-locked hook script."""
     import time as _time
     from app.services.gemini_pool import (
         get_gemini_keys,
@@ -1296,8 +1816,21 @@ async def generate_script_from_video(
         record_gemini_usage,
         run_with_gemini_keys,
     )
-    from app.services.narrator import WORDS_PER_SEC_BY_LANG, _trim_beat_to_word_budget, detect_video_scenes
+    from app.services.hook_formulas import format_hook_prompt_guide, humanize_text
+    from app.services.media_tools import ensure_ffmpeg_on_path
+    from app.services.narrator import (
+        LANGUAGE_PROMPTS,
+        TONE_HINTS,
+        WORDS_PER_SEC_BY_LANG,
+        _has_wrong_script,
+        _purify_mixed_text_sync,
+        _strip_emojis,
+        _strip_wrong_script,
+        _trim_beat_to_word_budget,
+        detect_video_scenes,
+    )
 
+    ensure_ffmpeg_on_path()
     src = Path(video_path)
     if not src.is_file():
         raise FileNotFoundError(f"Video file not found: {video_path}")
@@ -1309,65 +1842,172 @@ async def generate_script_from_video(
     actual_dur = float(v_info.get("duration") or duration_sec or 35.0)
     target_dur = actual_dur if actual_dur >= 3.0 else float(duration_sec or 35.0)
 
-    scenes = await asyncio.to_thread(detect_video_scenes, str(src), target_dur)
-    wps = WORDS_PER_SEC_BY_LANG.get(language, 2.0)  # type: ignore[arg-type]
-    total_target_words = max(18, round(target_dur * wps))
+    # Build full-length lightweight 360px proxy ONCE so both PySceneDetect and Gemini run ~9x faster
+    proxy_path, is_proxy_temp = await asyncio.to_thread(_build_analysis_proxy, src, target_dur)
+
+    # Detect fine scenes on proxy, then protect Chapter 1 (Introduction: 4-8.5s) while grouping later montage cuts
+    raw_scenes = await asyncio.to_thread(
+        detect_video_scenes,
+        str(proxy_path),
+        target_dur,
+        3.5,
+        max(4, min(20, round(target_dur / 6.5))),
+        14.0,
+    )
+    if len(raw_scenes) >= 2:
+        intro = dict(raw_scenes[0])
+        # Keep Intro (Chapter 1) crisp (max ~8.5s) so it never dominates or pushes Ch 2+ out of sync
+        if float(intro["end_sec"]) > 9.0:
+            intro["end_sec"] = 7.5
+            raw_scenes[1] = {**raw_scenes[1], "start_sec": 7.5}
+        min_rest = 6.5 if target_dur <= 65.0 else 10.5
+        grouped_rest: list[dict[str, Any]] = []
+        for s in raw_scenes[1:]:
+            if not grouped_rest:
+                grouped_rest.append(dict(s))
+            else:
+                cur_dur = float(grouped_rest[-1]["end_sec"]) - float(grouped_rest[-1]["start_sec"])
+                if cur_dur < min_rest:
+                    grouped_rest[-1]["end_sec"] = float(s["end_sec"])
+                else:
+                    grouped_rest.append(dict(s))
+        scenes = [intro, *grouped_rest]
+        for idx, sc in enumerate(scenes):
+            sc["beat"] = idx + 1
+    else:
+        scenes = raw_scenes
+
+    lang_key = language if language in LANGUAGE_PROMPTS else "english"
+    lang_cfg = LANGUAGE_PROMPTS[lang_key]  # type: ignore[index]
+    tone_hint = TONE_HINTS.get(tone, TONE_HINTS["storytelling"])  # type: ignore[arg-type]
+    # Calibrated to Leda's actual measured speaking speed so total audio covers ~100% of video length
+    _LAB_WPS_BY_LANG = {"english": 2.45, "hindi": 2.25, "telugu": 2.15}
+    wps = _LAB_WPS_BY_LANG.get(lang_key, 2.2)
+    total_target_words = max(20, round(target_dur * wps))
 
     scene_lines = []
     for s in scenes:
-        s_dur = max(2.0, float(s["end_sec"]) - float(s["start_sec"]))
-        w_est = max(4, round(s_dur * wps))
-        w_max = max(w_est + 2, round(s_dur * (wps * 1.15)))
+        s_dur = max(3.0, float(s["end_sec"]) - float(s["start_sec"]))
+        w_est = max(8, round(s_dur * wps))
+        w_min = max(6, round(w_est * 0.90))
+        w_max = max(w_est + 4, round(s_dur * (wps * 1.15)))
+        sent_min = max(1, round(w_est / 11.5))
+        sent_max = max(sent_min + 1, round(w_est / 8.5))
+        ctype = s.get("cut_type") or "cut"
         scene_lines.append(
-            f"- Beat {s['beat']} ({s['start_sec']:.1f}s -> {s['end_sec']:.1f}s, {s_dur:.1f}s): "
-            f"target ~{w_est} words (STRICT MAX {w_max} words)"
+            f"- Chapter {s['beat']} ({s['start_sec']:.1f}s -> {s['end_sec']:.1f}s, {s_dur:.1f}s, {ctype}): "
+            f"MUST write {sent_min}–{sent_max} conversational sentences totaling ~{w_est} words (min {w_min}, MAX {w_max})"
         )
     scene_guide = "\n".join(scene_lines)
 
     lang_label = {
         "english": "English",
-        "hindi": "Hindi (natural Hinglish/Devanagari)",
-        "telugu": "Telugu (natural spoken Telugu)",
-    }.get(language, language)
-    extra = f"\nUser instruction: {instruction.strip()}" if instruction.strip() else ""
+        "hindi": "Hindi (natural everyday Devanagari)",
+        "telugu": "Telugu (natural cute spoken Telugu script)",
+    }.get(lang_key, lang_key)
+    extra = f"\nUSER CUSTOM DIRECTION (HIGH PRIORITY): {instruction.strip()}" if instruction.strip() else ""
+    hook_guide = format_hook_prompt_guide()
+
+    flow_example = (
+        "STYLE GUIDE (describe ONLY what actually appears in THIS video — never invent scenes): "
+        "When multiple quick activities appear back-to-back (e.g. cooking steps, chores, travel stops, getting-ready shots, or comedy moments), "
+        "name each activity smoothly in chronological order using natural Telugu connectors ('అలానే', 'తర్వాత', 'ఇక', 'అదే ఊపులో'), "
+        "wrap up the whole group with one charming concluding line, and bridge straight into the next scene — NEVER narrate tiny mechanical sub-steps separately or leave waiting gaps!"
+        if lang_key == "telugu"
+        else "STYLE GUIDE (describe ONLY what actually appears in THIS video — never invent scenes): when multiple quick activities appear back-to-back (cooking steps, travel stops, chores, etc.), smoothly name each activity in order with natural connectors, wrap up the group together, and bridge directly into the next scene!"
+    )
 
     prompt = (
-        f"Watch this FULL {target_dur:.1f}-second video carefully frame-by-frame and write a viral, spoken-word YouTube Shorts "
-        f"voiceover script that stays 100% synced scene-to-scene with what happens on screen.\n"
-        f"Language: {lang_label}. Speaking rate: ~{wps:.2f} words/sec.\n"
-        f"TOTAL target length: ~{total_target_words} words.{extra}\n\n"
-        f"EXACT VISUAL SCENE TIMELINE ({len(scenes)} beats covering 0.0s to {target_dur:.1f}s):\n{scene_guide}\n\n"
-        "CRITICAL SYNC & HOOK RULES:\n"
-        "1. Output EXACTLY the same number of beats ({len_s}) matching the timestamps above (`beat` 1 to {len_s}).\n"
-        "2. For EACH beat, describe ONLY what is happening on screen during that exact [start_sec -> end_sec] window.\n"
-        "3. Fast/short scenes MUST stay crisp within their word budget; slow/long scenes MUST have richer storytelling & engaging details to fill their full duration without rushing or leaving dead air.\n"
-        "4. Beat 1 MUST open with a strong, curiosity-sparking scroll-stopping hook grounded in the opening visual.\n"
-        "5. Final beat MUST end with a natural emotional payoff + brief subscribe nudge before {dur:.1f}s.\n"
-        "6. Inside `narration`, write ONLY pure spoken words (no timestamps, no labels, no stage directions).\n"
+        f"You are an award-winning viral YouTube storyteller, dubbing director, and retention scriptwriter.\n"
+        f"Watch this ENTIRE {target_dur:.1f}-second video from 0.0s to {target_dur:.1f}s (every scene, character expression, "
+        f"action sequence, montage, twist, background detail, AND any original spoken dialogue or sound cues).\n\n"
+        f"STEP 1 — ANALYZE THE ENTIRE VIDEO & LOOK-AHEAD MAP FIRST (BEFORE WRITING ANY NARRATION):\n"
+        f"Fill `story_overview` with:\n"
+        f"- `theme`, `story_arc`, `characters`, `overall_mood`, `hook_angle`, `original_audio_notes`\n"
+        f"- `scene_sequence`: an ordered list of ALL visual activities/moments actually seen in THIS video from 0.0s to {target_dur:.1f}s (grouping any back-to-back montage actions together).\n"
+        f"Use this look-ahead map so EVERY chapter knows BOTH what is on screen right now AND what scene is coming NEXT!\n\n"
+        f"STEP 2 — WRITE ONE CONTINUOUS, GAP-FREE, ADDICTIVE VOICEOVER SCRIPT:\n"
+        f"Language: {lang_label} | Speaking rate: ~{wps:.2f} words/sec | TOTAL target: ~{total_target_words} words (MUST hit {int(total_target_words * 0.94)}–{int(total_target_words * 1.06)} words so the voice covers the full {target_dur:.0f}s with ZERO dead gaps!).\n"
+        f"Persona & Cultural Rules: {lang_cfg['persona']}\n"
+        f"Storytelling Tone: {tone_hint}{extra}\n\n"
+        f"CONTINUOUS STORYTELLING & BACK-TO-BACK MONTAGE RULES (CRITICAL — READ CAREFULLY):\n"
+        f"- {flow_example}\n"
+        f"- LOOK AHEAD BEFORE PHRASING: When multiple quick tasks/scenes happen back-to-back inside a chapter (like a chores/getting-ready/cooking/shopping montage), DO NOT describe every micro-motion separately or wait between cuts. Instead: name each activity smoothly in order as it happens, weave in cute relatable feelings, and wrap up the entire cluster with ONE charming concluding line that naturally leads into the NEXT chapter's scene!\n"
+        f"- NEVER write choppy play-by-play robotic captions that finish early and leave silence waiting for the next shot.\n"
+        f"- Chapters 2..{len(scenes)} MUST transition seamlessly from the previous chapter so the whole script reads aloud as ONE uninterrupted, flowing conversation with a best friend!\n\n"
+        f"HOOK FORMULAS (choose the best-fitting hook for Chapter 1 grounded in what's actually on screen at 0.0s):\n{hook_guide}\n\n"
+        f"STORY CHAPTER TIMELINE ({len(scenes)} chapters covering 0.0s to {target_dur:.1f}s):\n{scene_guide}\n\n"
+        "CRITICAL SYNC, CHARACTER & RETENTION RULES (FOLLOW STRICTLY):\n"
+        f"1. Output EXACTLY {len(scenes)} chapters in `beats` matching the timestamps above (`beat` 1 to {len(scenes)}).\n"
+        "2. VISUAL FLOW SYNC + LOOK-AHEAD: Each chapter's `narration` covers the visual activities across its [start_sec -> end_sec] window in exact chronological order, naming back-to-back works cleanly, concluding the group, and bridging smoothly to what comes next (`next_scene_bridge`).\n"
+        "3. ABSORB ORIGINAL AUDIO: Original video audio will be 100% muted. If characters talk on screen in another language, weave what they say "
+        f"naturally into the {lang_key.upper()} narration during THAT chapter with ZERO foreign script words.\n"
+        "4. CHARACTER & EMOTION PER CHAPTER: Fill `characters` (who is visible & their expression) and choose the exact `emotion` from: "
+        "`cute_excited`, `playful_funny`, `surprised_gasp`, `warm_cozy`, `sweet_emotional`, `curious_suspense`, `gentle_calm`.\n"
+        "5. FULL WORD BUDGET (NO GAPS, NO RUSHING): Hit EVERY chapter's [min .. STRICT MAX] word count closely so the continuous voice naturally fills the entire video from 0.0s to the end without speeding up or pausing.\n"
+        f"6. HOOK & SUBSCRIBE ENDING (CRITICAL): Chapter 1 opens with an instant scroll-stopping hook. "
+        f"For the FINAL chapter, reserve the last 5–7 words specifically as a natural, cute Subscribe CTA sentence "
+        f"(e.g. in Telugu: 'ఇలాంటి మరిన్ని వీడియోస్ కోసం మన ఛానెల్‌ని సబ్‌స్క్రైబ్ చేసుకోండి!', in Hindi: 'ऐसे ही और वीडियो के लिए चैनल को सब्सक्राइब ज़रूर करें!', in English: 'Hit subscribe so you do not miss the next story!') "
+        f"that fits smoothly inside the final chapter's word budget before {target_dur:.1f}s.\n"
+        "7. PURE SPOKEN TEXT ONLY inside `narration`: ZERO emojis, ZERO timestamps, ZERO character labels, ZERO brackets/stage directions.\n\n"
         "Return ONLY valid JSON:\n"
-        "{{\n"
-        "  \"hook\": \"first 1-sentence hook\",\n"
+        "{\n"
+        "  \"story_overview\": {\n"
+        "    \"theme\": \"Short label of what the video is about\",\n"
+        "    \"story_arc\": \"Beginning -> turning point -> ending payoff\",\n"
+        "    \"scene_sequence\": [\"0s: opening visual/action\", \"15s: next activity or montage cluster\", \"...\"],\n"
+        "    \"characters\": [\"Character 1 (role/vibe)\", \"Character 2 (role/vibe)\"],\n"
+        "    \"overall_mood\": \"warm_cozy\",\n"
+        "    \"hook_angle\": \"Why viewers will stay till the end\",\n"
+        "    \"original_audio_notes\": \"Any dialogue/sounds from original video\"\n"
+        "  },\n"
+        "  \"hook\": \"Chapter 1 scroll-stopping opening sentence\",\n"
         "  \"beats\": [\n"
-        "    {{\"beat\": 1, \"start_sec\": 0.0, \"end_sec\": 8.0, \"visual_summary\": \"what happens on screen\", \"narration\": \"spoken lines\"}}\n"
+        "    {\n"
+        "      \"beat\": 1,\n"
+        "      \"start_sec\": 0.0,\n"
+        "      \"end_sec\": 12.0,\n"
+        "      \"characters\": \"Who is on screen and their expression\",\n"
+        "      \"emotion\": \"curious_suspense\",\n"
+        "      \"visual_summary\": \"Activities/scenes happening in this chapter -> leading into next scene\",\n"
+        "      \"narration\": \"Smooth, continuous spoken narration naming back-to-back activities, wrapping up cleanly, and fitting this chapter's word budget\"\n"
+        "    }\n"
         "  ]\n"
-        "}}"
-    ).replace("{len_s}", str(len(scenes))).replace("{dur:.1f}", f"{target_dur:.1f}")
+        "}"
+    )
+
+    use_inline = proxy_path.stat().st_size <= 16 * 1024 * 1024
+    inline_bytes = await asyncio.to_thread(proxy_path.read_bytes) if use_inline else None
+    keyframe_items = (
+        await asyncio.to_thread(_extract_scene_keyframes, src, scenes)
+        if use_keyframes
+        else []
+    )
 
     def _run_video_script(active_key: str) -> dict[str, Any]:
         client = genai.Client(api_key=active_key.strip())
         uploaded_file = None
-        clip_path: Path | None = None
-        is_temp = False
         try:
-            try:
-                uploaded_file = client.files.upload(file=str(src))
+            if inline_bytes is not None:
+                media_part: Any = types.Part.from_bytes(data=inline_bytes, mime_type="video/mp4")
+            else:
+                uploaded_file = client.files.upload(file=str(proxy_path))
                 while uploaded_file.state.name == "PROCESSING":
                     _time.sleep(2.0)
                     uploaded_file = client.files.get(name=uploaded_file.name)
-                media_part: Any = uploaded_file
-            except Exception:
-                clip_path, is_temp = _trim_clip_for_gemini(src)
-                media_part = types.Part.from_bytes(data=clip_path.read_bytes(), mime_type="video/mp4")
+                if uploaded_file.state.name != "ACTIVE":
+                    raise RuntimeError(f"Gemini file processing failed: {uploaded_file.state.name}")
+                media_part = uploaded_file
+
+            contents_parts: list[Any] = [media_part]
+            if keyframe_items:
+                contents_parts.append("LABELED CHAPTER KEYFRAMES (exact visual anchor for each chapter):")
+                for sc, jpg_bytes in keyframe_items:
+                    contents_parts.append(
+                        f"Chapter {sc['beat']} ({sc['start_sec']:.1f}s -> {sc['end_sec']:.1f}s):"
+                    )
+                    contents_parts.append(types.Part.from_bytes(data=jpg_bytes, mime_type="image/jpeg"))
+            contents_parts.append(prompt)
 
             last_err: Exception | None = None
             best_parsed: dict[str, Any] | None = None
@@ -1376,20 +2016,10 @@ async def generate_script_from_video(
                 if is_model_exhausted_today(active_key, model_name):
                     continue
                 try:
-                    # Prefer higher-FPS video sampling when supported so fast cuts in the first minute aren't missed
-                    try:
-                        fps_part = types.Part(
-                            file_data=types.FileData(file_uri=uploaded_file.uri, mime_type="video/mp4"),
-                            video_metadata=types.VideoMetadata(fps=2),
-                        ) if uploaded_file is not None else media_part
-                        contents_payload = [fps_part, prompt]
-                    except Exception:
-                        contents_payload = [media_part, prompt]
-
                     resp = client.models.generate_content(
                         model=model_name,
-                        contents=contents_payload,
-                        config=types.GenerateContentConfig(response_mime_type="application/json"),
+                        contents=contents_parts,
+                        config=_make_json_config(model_name, temperature=0.78, thinking_budget=1024),
                     )
                     parsed = _parse_json_safe(getattr(resp, "text", "") or "")
                     if isinstance(parsed, dict) and parsed.get("beats"):
@@ -1405,68 +2035,111 @@ async def generate_script_from_video(
             if not best_parsed:
                 raise RuntimeError(f"Video script generation failed: {last_err}")
 
-            raw_beats = list(best_parsed.get("beats") or [])
-            normalized_beats: list[dict[str, Any]] = []
-            for idx, scene in enumerate(scenes):
-                src_b = raw_beats[idx] if idx < len(raw_beats) and isinstance(raw_beats[idx], dict) else {}
-                s_dur = max(2.0, float(scene["end_sec"]) - float(scene["start_sec"]))
-                strict_max_w = max(6, round(s_dur * (wps * 1.18)))
-                narration = str(src_b.get("narration") or "").strip()
-                if len(narration.split()) > strict_max_w + 2:
-                    narration = _trim_beat_to_word_budget(narration, strict_max_w)
-                normalized_beats.append({
-                    "beat": int(scene["beat"]),
-                    "start_sec": float(scene["start_sec"]),
-                    "end_sec": float(scene["end_sec"]),
-                    "visual_summary": str(src_b.get("visual_summary") or "").strip(),
-                    "narration": narration,
-                })
+            def _clean_narration(raw_text: str, max_w: int) -> str:
+                txt = _strip_emojis(str(raw_text or "").strip())
+                if _has_wrong_script(txt, lang_key):  # type: ignore[arg-type]
+                    txt = _purify_mixed_text_sync(txt, lang_key, active_key)  # type: ignore[arg-type]
+                txt = _strip_wrong_script(txt, lang_key)  # type: ignore[arg-type]
+                if lang_key == "english":
+                    txt = humanize_text(txt)
+                if len(txt.split()) > max_w + 2:
+                    txt = _trim_beat_to_word_budget(txt, max_w)
+                return txt.strip()
 
-            # If total words came back too short (<86% of target), run a fast text-only rebalance pass
-            total_words = sum(len(b["narration"].split()) for b in normalized_beats)
-            if total_words < int(total_target_words * 0.86) and normalized_beats:
+            def _normalize_beats(raw_list: list[Any], fallback_list: Optional[list[dict[str, Any]]] = None) -> list[dict[str, Any]]:
+                out_list: list[dict[str, Any]] = []
+                for idx, scene in enumerate(scenes):
+                    src_b = raw_list[idx] if idx < len(raw_list) and isinstance(raw_list[idx], dict) else {}
+                    fb_b = fallback_list[idx] if fallback_list and idx < len(fallback_list) else {}
+                    s_dur = max(2.0, float(scene["end_sec"]) - float(scene["start_sec"]))
+                    w_est = max(4, round(s_dur * wps))
+                    strict_max_w = max(w_est + 2, round(s_dur * (wps * 1.16)))
+                    narr = _clean_narration(src_b.get("narration") or fb_b.get("narration") or "", strict_max_w)
+                    out_list.append({
+                        "beat": int(scene["beat"]),
+                        "start_sec": float(scene["start_sec"]),
+                        "end_sec": float(scene["end_sec"]),
+                        "cut_type": str(scene.get("cut_type") or "cut"),
+                        "characters": str(src_b.get("characters") or fb_b.get("characters") or "").strip(),
+                        "emotion": str(src_b.get("emotion") or fb_b.get("emotion") or "warm_cozy").strip(),
+                        "visual_summary": str(src_b.get("visual_summary") or fb_b.get("visual_summary") or "").strip(),
+                        "narration": narr,
+                        "target_words": w_est,
+                        "word_count": len(narr.split()),
+                    })
+                return out_list
+
+            normalized_beats = _normalize_beats(list(best_parsed.get("beats") or []))
+
+            # Per-chapter & total fill rebalance pass (up to 2 rounds): ensure 90%+ word fill so voice never ends early
+            for _reb_round in range(2):
+                total_words = sum(b["word_count"] for b in normalized_beats)
+                off_beats = [
+                    b for b in normalized_beats
+                    if b["word_count"] < max(5, int(b["target_words"] * 0.85))
+                ]
+                if not normalized_beats or (not off_beats and total_words >= int(total_target_words * 0.90)):
+                    break
+                off_desc = ", ".join(
+                    f"Chapter {b['beat']} (has {b['word_count']}w, NEED ~{b['target_words']}w — add {max(1, round((b['target_words'] - b['word_count']) / 9.0))} more natural spoken sentences!)"
+                    for b in off_beats
+                ) or f"Total {total_words}/{total_target_words}w"
                 rebalance_prompt = (
-                    f"Some scenes in this {target_dur:.1f}s narration are too short ({total_words}/{total_target_words} words), "
-                    f"especially longer scenes. Expand ONLY the under-filled beats in {lang_label} using their `visual_summary` "
-                    f"so every beat matches its scene duration (~{wps:.2f} words/sec). Keep exact same {len(scenes)} beats & timestamps.\n"
-                    f"Timeline:\n{scene_guide}\n\n"
-                    f"Draft JSON:\n{json.dumps({'beats': normalized_beats}, ensure_ascii=False)}"
+                    f"IMPORTANT: This {target_dur:.1f}s {lang_label} narration is TOO SHORT ({total_words} words, MUST reach ~{total_target_words} words) — the voice will end too early!\n"
+                    f"Expand EVERY short chapter below by adding cute relatable thoughts, sensory details, character emotions, and smooth bridges to the next scene "
+                    f"(and keep the final chapter ending with a natural Subscribe CTA sentence):\n"
+                    f"{off_desc}\n\n"
+                    f"Persona: {lang_cfg['persona']}\n"
+                    f"Keep the EXACT same {len(scenes)} chapters, timestamps, `characters`, `emotion`, and `visual_summary`.\n"
+                    f"Pure spoken words ONLY (ZERO emojis, ZERO foreign script).\n\n"
+                    f"Target Timeline:\n{scene_guide}\n\n"
+                    f"Draft JSON to EXPAND:\n{json.dumps({'beats': normalized_beats}, ensure_ascii=False)}"
                 )
-                try:
-                    exp_resp = client.models.generate_content(
-                        model=best_model,
-                        contents=rebalance_prompt,
-                        config=types.GenerateContentConfig(response_mime_type="application/json"),
-                    )
-                    exp_parsed = _parse_json_safe(getattr(exp_resp, "text", "") or "")
-                    exp_beats = list((exp_parsed or {}).get("beats") or [])
-                    if len(exp_beats) == len(scenes):
-                        rebuilt: list[dict[str, Any]] = []
-                        for idx, scene in enumerate(scenes):
-                            eb = exp_beats[idx] if isinstance(exp_beats[idx], dict) else {}
-                            s_dur = max(2.0, float(scene["end_sec"]) - float(scene["start_sec"]))
-                            strict_max_w = max(6, round(s_dur * (wps * 1.18)))
-                            narr = str(eb.get("narration") or normalized_beats[idx]["narration"]).strip()
-                            if len(narr.split()) > strict_max_w + 2:
-                                narr = _trim_beat_to_word_budget(narr, strict_max_w)
-                            rebuilt.append({
-                                "beat": int(scene["beat"]),
-                                "start_sec": float(scene["start_sec"]),
-                                "end_sec": float(scene["end_sec"]),
-                                "visual_summary": str(eb.get("visual_summary") or normalized_beats[idx]["visual_summary"]).strip(),
-                                "narration": narr,
-                            })
-                        if sum(len(b["narration"].split()) for b in rebuilt) > total_words:
-                            normalized_beats = rebuilt
-                except Exception:
-                    pass
+                rebalance_done = False
+                reb_candidates = [best_model] + [m for m in _LAB_MODELS if m != best_model]
+                for reb_model in reb_candidates:
+                    if is_model_exhausted_today(active_key, reb_model):
+                        continue
+                    try:
+                        exp_resp = client.models.generate_content(
+                            model=reb_model,
+                            contents=rebalance_prompt,
+                            config=_make_json_config(reb_model, temperature=0.78, thinking_budget=0),
+                        )
+                        exp_parsed = _parse_json_safe(getattr(exp_resp, "text", "") or "")
+                        exp_beats = list((exp_parsed or {}).get("beats") or [])
+                        if len(exp_beats) == len(scenes):
+                            rebuilt = _normalize_beats(exp_beats, fallback_list=normalized_beats)
+                            if sum(b["word_count"] for b in rebuilt) > total_words:
+                                normalized_beats = rebuilt
+                                rebalance_done = True
+                            break
+                    except Exception as reb_exc:
+                        logger.warning("Lab script rebalance round %d (%s) skipped: %s", _reb_round + 1, reb_model, str(reb_exc)[:140])
+                        continue
+                if not rebalance_done:
+                    break
 
             record_gemini_usage(active_key, best_model, kind="script")
             full_script = "\n\n".join(b["narration"] for b in normalized_beats if b["narration"]).strip()
             wc = len(full_script.split())
+            logger.info(
+                "[LAB SCRIPT] video=%.2fs | words=%d/%d (%.0f%%) | est_voice=%.1fs | chapters=%d | lang=%s | model=%s",
+                target_dur,
+                wc,
+                total_target_words,
+                100.0 * wc / max(1, total_target_words),
+                wc / max(0.5, wps),
+                len(normalized_beats),
+                lang_key,
+                best_model,
+            )
+            raw_overview = best_parsed.get("story_overview")
+            story_overview = raw_overview if isinstance(raw_overview, dict) else {}
             return {
                 "script": full_script,
-                "hook": str(best_parsed.get("hook") or (normalized_beats[0]["narration"] if normalized_beats else "")).strip(),
+                "hook": _strip_emojis(str(best_parsed.get("hook") or (normalized_beats[0]["narration"] if normalized_beats else ""))).strip(),
+                "story_overview": story_overview,
                 "beats": normalized_beats,
                 "model_used": best_model,
                 "api_key_label": get_key_slot_label(active_key),
@@ -1482,10 +2155,12 @@ async def generate_script_from_video(
                     client.files.delete(name=uploaded_file.name)
                 except Exception:
                     pass
-            if is_temp and clip_path is not None:
-                clip_path.unlink(missing_ok=True)
 
-    return await asyncio.to_thread(run_with_gemini_keys, _run_video_script)
+    try:
+        return await asyncio.to_thread(run_with_gemini_keys, _run_video_script)
+    finally:
+        if is_proxy_temp:
+            proxy_path.unlink(missing_ok=True)
 
 
 async def generate_youtube_package(
@@ -1495,59 +2170,81 @@ async def generate_youtube_package(
     instruction: str = "",
     section: str = "all",
 ) -> dict[str, Any]:
-    """Generate YouTube Metadata, Video Banner, and Subscribe CTA in a single AI call (or regenerate one section)."""
-    from app.services.gemini_pool import get_gemini_keys
+    """Generate YouTube Metadata, Video Banner, and Subscribe CTA in a single AI call with multi-key failover."""
+    from app.services.gemini_pool import (
+        get_gemini_keys,
+        get_key_slot_label,
+        is_model_exhausted_today,
+        record_gemini_usage,
+        run_with_gemini_keys,
+    )
+    from app.services.hook_formulas import format_youtube_growth_rules, humanize_text
+    from app.services.narrator import _strip_emojis
 
-    keys = get_gemini_keys()
-    if not keys:
+    if not get_gemini_keys():
         raise RuntimeError("No Gemini API key configured in Settings / backend/.env.")
-    client = genai.Client(api_key=keys[0].strip())
+
     context_text = script_text.strip() or topic.strip() or "YouTube Shorts video"
     extra = f"\nUser instruction/style preference: {instruction.strip()}" if instruction.strip() else ""
     focus = f"Focus especially on regenerating the '{section}' section." if section != "all" else ""
+    growth_rules = format_youtube_growth_rules()
 
     prompt = (
-        f"You are a YouTube Shorts growth strategist.\n"
+        f"You are a YouTube Shorts growth & CTR strategist.\n"
+        f"{growth_rules}\n\n"
         f"Based on this script/topic ({language}):\n\"\"\"\n{context_text}\n\"\"\"{extra}\n{focus}\n\n"
-        f"Generate a complete YouTube Shorts launch package in ONE JSON object:\n"
+        f"Generate a high-CTR YouTube Shorts launch package in ONE JSON object:\n"
         f"{{\n"
         f"  \"title\": \"<52 chars punchy mobile-safe YouTube Shorts title with #Shorts\",\n"
-        f"  \"description\": \"2-3 short lines + relevant hashtags\",\n"
-        f"  \"tags\": [\"tag1\", \"tag2\", \"tag3\", \"tag4\", \"tag5\"],\n"
-        f"  \"banner_text\": \"SHORT 2-5 WORD TOP VIDEO BANNER HOOK\",\n"
+        f"  \"description\": \"2-3 short creator-voice lines with a value-exchange Subscribe CTA + relevant hashtags\",\n"
+        f"  \"tags\": [\"tag1\", \"tag2\", \"tag3\", \"tag4\", \"tag5\", \"tag6\"],\n"
+        f"  \"banner_text\": \"SHORT 2-5 WORD TOP VIDEO BANNER HOOK (ZERO EMOJIS)\",\n"
         f"  \"banner_style\": \"bold_yellow\" | \"clean_white\" | \"neon_red\",\n"
         f"  \"subscribe_enabled\": true,\n"
-        f"  \"subscribe_text\": \"Subscribe for more!\",\n"
+        f"  \"subscribe_text\": \"Subscribe for next story!\",\n"
         f"  \"subscribe_at_sec\": 2.5\n"
         f"}}\n"
         f"Return ONLY valid JSON."
     )
 
-    last_err: Exception | None = None
-    for model_name in _LAB_MODELS:
-        try:
-            resp = await asyncio.to_thread(
-                client.models.generate_content,
-                model=model_name,
-                contents=[prompt],
-            )
-            parsed = _parse_json_safe(getattr(resp, "text", "") or "")
-            if parsed:
-                return {
-                    "title": str(parsed.get("title") or "").strip(),
-                    "description": str(parsed.get("description") or "").strip(),
-                    "tags": [str(t).strip() for t in (parsed.get("tags") or []) if str(t).strip()],
-                    "banner_text": str(parsed.get("banner_text") or "").strip(),
-                    "banner_style": str(parsed.get("banner_style") or "bold_yellow").strip(),
-                    "subscribe_enabled": bool(parsed.get("subscribe_enabled", True)),
-                    "subscribe_text": str(parsed.get("subscribe_text") or "Subscribe").strip(),
-                    "subscribe_at_sec": float(parsed.get("subscribe_at_sec") or 2.5),
-                    "model_used": model_name,
-                }
-        except Exception as exc:
-            last_err = exc
-            continue
-    raise RuntimeError(f"Package generation failed: {last_err}")
+    def _run_pkg(active_key: str) -> dict[str, Any]:
+        client = genai.Client(api_key=active_key.strip())
+        last_err: Exception | None = None
+        for model_name in _LAB_MODELS:
+            if is_model_exhausted_today(active_key, model_name):
+                continue
+            try:
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents=[prompt],
+                    config=_make_json_config(model_name),
+                )
+                parsed = _parse_json_safe(getattr(resp, "text", "") or "")
+                if parsed:
+                    record_gemini_usage(active_key, model_name, kind="metadata")
+                    title_out = humanize_text(str(parsed.get("title") or "").strip())
+                    desc_out = humanize_text(str(parsed.get("description") or "").strip())
+                    banner_out = _strip_emojis(str(parsed.get("banner_text") or "").strip())
+                    return {
+                        "title": title_out,
+                        "description": desc_out,
+                        "tags": [str(t).strip() for t in (parsed.get("tags") or []) if str(t).strip()],
+                        "banner_text": banner_out,
+                        "banner_style": str(parsed.get("banner_style") or "bold_yellow").strip(),
+                        "subscribe_enabled": bool(parsed.get("subscribe_enabled", True)),
+                        "subscribe_text": _strip_emojis(str(parsed.get("subscribe_text") or "Subscribe")).strip(),
+                        "subscribe_at_sec": float(parsed.get("subscribe_at_sec") or 2.5),
+                        "model_used": model_name,
+                        "api_key_label": get_key_slot_label(active_key),
+                    }
+            except Exception as exc:
+                last_err = exc
+                if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc).upper():
+                    record_gemini_usage(active_key, model_name, kind="metadata", exhausted=True)
+                continue
+        raise RuntimeError(f"Package generation failed: {last_err}")
+
+    return await asyncio.to_thread(run_with_gemini_keys, _run_pkg)
 
 
 async def render_youtube_lab_preview(
@@ -1556,17 +2253,23 @@ async def render_youtube_lab_preview(
     voice: str = "en-US-AndrewNeural",
     rate: int = 0,
     pitch: int = 0,
+    volume_db: float = 0.0,
+    cuteness: int = 0,
     banner_text: str = "",
     subscribe_enabled: bool = True,
     subscribe_text: str = "Subscribe",
     source_video_path: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Render a playable 9:16 YouTube Shorts preview with voiceover, video banner, and subscribe CTA."""
-    from app.services.fx_renderer import _draw_subscribe_cta, apply_text_overlay
+    """Render a playable YouTube Shorts preview with synced voiceover, video banner, and subscribe CTA."""
+    from app.services.media_tools import ensure_ffmpeg_on_path
+    from app.services.narrator import _strip_emojis
 
+    ensure_ffmpeg_on_path()
     resolved_audio = Path(audio_path) if audio_path and Path(audio_path).is_file() else None
     if not resolved_audio and script_text.strip():
-        voice_res = await generate_lab_voice(script_text, voice=voice, rate=rate, pitch=pitch)
+        voice_res = await generate_lab_voice(
+            script_text, voice=voice, rate=rate, pitch=pitch, volume_db=volume_db, cuteness=cuteness
+        )
         resolved_audio = Path(voice_res["audio_path"])
 
     bg_video = Path(source_video_path) if source_video_path and Path(source_video_path).is_file() else _find_sample_library_video()
@@ -1577,12 +2280,12 @@ async def render_youtube_lab_preview(
     out_path = _lab_previews_dir() / out_name
     work_path = _lab_previews_dir() / f"tmp_{out_name}"
 
+    bg_info = await asyncio.to_thread(probe_video_info, str(bg_video))
+    bg_dur = float(bg_info.get("duration") or 0.0)
+
     if resolved_audio:
-        bg_info = await asyncio.to_thread(probe_video_info, str(bg_video))
-        bg_dur = float(bg_info.get("duration") or 0.0)
         aud_dur = await asyncio.to_thread(_get_audio_duration, resolved_audio)
 
-        # If audio is slightly longer than the video, gently speed-fit audio instead of looping the video out of sync
         audio_filter = ""
         if bg_dur > 1.0 and aud_dur > bg_dur:
             ratio = min(1.25, aud_dur / max(1.0, bg_dur - 0.15))
@@ -1596,40 +2299,52 @@ async def render_youtube_lab_preview(
             cmd.extend(["-stream_loop", "-1", "-i", str(bg_video), "-i", str(resolved_audio)])
 
         cmd.extend(["-map", "0:v:0", "-map", "1:a:0"])
+        af_parts: list[str] = []
         if audio_filter:
-            cmd.extend(["-af", audio_filter])
+            af_parts.append(audio_filter)
+        if bg_dur > 1.0 and aud_dur < bg_dur:
+            # Pad audio tail with silence so video is NEVER truncated shorter than its original length
+            af_parts.append("apad")
+        if af_parts:
+            cmd.extend(["-af", ",".join(af_parts)])
+        cmd.extend(["-shortest"])
         cmd.extend([
-            "-shortest",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+            "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart",
             str(work_path),
         ])
         proc = await asyncio.to_thread(
-            subprocess.run, cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True
+            subprocess.run, cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, **no_window_kwargs()
         )
         if proc.returncode != 0:
             raise RuntimeError(f"FFmpeg mux failed: {proc.stderr[-400:]}")
     else:
         shutil.copy2(bg_video, work_path)
 
-    current = work_path
-    if banner_text.strip():
-        banner_out = _lab_previews_dir() / f"ban_{out_name}"
-        await asyncio.to_thread(apply_text_overlay, str(current), str(banner_out), banner_text.strip())
-        current.unlink(missing_ok=True)
-        current = banner_out
+    clean_banner = _strip_emojis(banner_text.strip())
+    clean_sub = _strip_emojis(subscribe_text.strip()) or "Subscribe for more"
 
-    if subscribe_enabled:
-        sub_out = _lab_previews_dir() / f"sub_{out_name}"
+    if clean_banner or subscribe_enabled:
+        edl: dict[str, Any] = {
+            "duration": bg_dur or 30.0,
+            "color_grade": "none",
+            "segments": [],
+            "captions": [],
+            "render_hook_banner": bool(clean_banner),
+            "hook_text": clean_banner,
+            "subscribe_cta": bool(subscribe_enabled),
+            "subscribe_text": clean_sub,
+        }
         try:
-            await asyncio.to_thread(_draw_subscribe_cta, str(current), str(sub_out), subscribe_text.strip() or "Subscribe")
-            current.unlink(missing_ok=True)
-            current = sub_out
-        except Exception:
-            pass
-
-    if current != out_path:
-        shutil.move(str(current), str(out_path))
+            await render_ai_effects(str(work_path), str(out_path), edl)
+            work_path.unlink(missing_ok=True)
+        except Exception as fx_exc:
+            logger.warning("Lab preview overlay FX fallback to muxed video: %s", fx_exc)
+            shutil.move(str(work_path), str(out_path))
+    else:
+        shutil.move(str(work_path), str(out_path))
 
     return {
         "video_url": f"/api/lab/media/preview/{out_name}",

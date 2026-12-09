@@ -133,6 +133,7 @@ async def upload_local_video_file(file: UploadFile = File(...)) -> dict:
 @router.post("/{item_id}/to-job", response_model=JobRead, status_code=status.HTTP_201_CREATED)
 async def send_library_item_to_job(
     item_id: str,
+    skip_metadata: bool = False,
     session: Session = Depends(get_session),
 ) -> JobRead:
     """Create a Dashboard Review job from a local library video so user can AI-edit & upload."""
@@ -171,14 +172,17 @@ async def send_library_item_to_job(
     session.add(job)
     session.commit()
 
-    learning_ctx = build_learning_context(session)
-    ai_res = await generate_metadata(
-        ig_caption=item.get("ig_caption") or "",
-        ig_username=item.get("ig_username") or "",
-        api_key=settings.GEMINI_API_KEY,
-        video_path=str(dest_vid),
-        learning_context=learning_ctx,
-    )
+    if skip_metadata:
+        ai_res = {"ai_title": "", "ai_description": "", "ai_tags": []}
+    else:
+        learning_ctx = build_learning_context(session)
+        ai_res = await generate_metadata(
+            ig_caption=item.get("ig_caption") or "",
+            ig_username=item.get("ig_username") or "",
+            api_key=settings.GEMINI_API_KEY,
+            video_path=str(dest_vid),
+            learning_context=learning_ctx,
+        )
     meta = Metadata(
         job_id=job_id,
         ig_caption=item.get("ig_caption") or "",

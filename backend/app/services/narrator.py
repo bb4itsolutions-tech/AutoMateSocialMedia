@@ -20,6 +20,9 @@ import shutil
 import subprocess
 
 from app.services.win_subprocess import no_window_kwargs
+from app.services.media_tools import ensure_ffmpeg_on_path
+
+ensure_ffmpeg_on_path()
 import tempfile
 import textwrap
 import time
@@ -53,8 +56,7 @@ _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 BGM_DIR = _BACKEND_DIR / "data" / "bgm"
 
 _GEMINI_SCRIPT_MODELS = (
-    "gemini-flash-latest",
-    "gemini-3-flash-preview",
+    "gemini-3.5-flash",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
 )
@@ -283,6 +285,10 @@ def _ensure_soft_bgm_track() -> Optional[Path]:
 
 def probe_video_info(video_path: str) -> dict[str, Any]:
     """Return duration (sec), width, height, and has_audio for a video via ffprobe."""
+    from app.services.media_tools import has_ffprobe, probe_video_basic
+
+    if not has_ffprobe():
+        return probe_video_basic(video_path)
     cmd = [
         "ffprobe", "-v", "error",
         "-show_entries", "format=duration:stream=codec_type,width,height",
@@ -303,12 +309,11 @@ def probe_video_info(video_path: str) -> dict[str, Any]:
     return {"duration": duration, "width": width, "height": height, "has_audio": has_audio}
 
 
-# Measured continuous speaking rates (words/sec) for Leda cute voice at natural 1.0x speed
-# Verified across 3 renders: 67w=38s (1.76), 105w=59s (1.78), 195w=110s (1.77) -> 1.80 wps for Telugu
+# Natural cute-story speaking rates (words/sec) with 0.5s breathing pauses between scenes
 WORDS_PER_SEC_BY_LANG: dict[NarratorLanguage, float] = {
-    "english": 2.15,
-    "hindi": 1.90,
-    "telugu": 1.80,
+    "english": 1.45,
+    "hindi": 1.30,
+    "telugu": 1.25,
 }
 
 # Subtle per-emotion delivery guidance for expressive TTS matching on-screen action
@@ -336,45 +341,142 @@ def _adjust_edge_prosody(base_rate: str, base_pitch: str, emotion: str) -> tuple
     return f"{r:+d}%", f"{p:+d}Hz"
 
 
+_BLACK_END_RE = re.compile(r"black_end:(\d+(?:\.\d+)?)")
+_BLACK_START_RE = re.compile(r"black_start:(\d+(?:\.\d+)?)")
+
+
 def detect_video_scenes(
     video_path: str,
     duration: float,
-    min_scene_sec: float = 4.5,
+    min_scene_sec: Optional[float] = None,
     max_scenes: Optional[int] = None,
-) -> list[dict[str, float]]:
-    """Detect visual shot cuts dynamically scaled to ANY video length (10s Short to 5m+ video)."""
+    max_single_scene_sec: float = 14.0,
+) -> list[dict[str, Any]]:
+    """Detect visual shot cuts + fade-to-black transitions and subdivide long shots for tight sync."""
+    ensure_ffmpeg_on_path()
+    if min_scene_sec is None:
+        min_scene_sec = 3.0 if duration <= 65.0 else 4.0
     if max_scenes is None:
-        max_scenes = max(3, min(14, round(duration / 8.5)))
-    raw_cuts: list[float] = []
+        max_scenes = max(3, min(22, round(duration / 7.5)))
+
+    strong_cuts: list[float] = []
+    soft_cuts: list[float] = []
+    fade_cuts: list[float] = []
+
+    # 1. Primary: PySceneDetect AdaptiveDetector (industry-standard shot boundary detection)
     try:
+        from scenedetect import AdaptiveDetector, detect as scenedetect_detect
+
+        sd_list = scenedetect_detect(video_path, AdaptiveDetector(adaptive_threshold=2.6, min_scene_len=24))
+        for _start_tc, end_tc in sd_list[:-1]:
+            t = round(float(end_tc.seconds), 2)
+            if 1.5 < t < max(2.0, duration - 1.5):
+                strong_cuts.append(t)
+    except Exception as sd_exc:
+        logger.debug("PySceneDetect skipped (%s), using FFmpeg detector", sd_exc)
+
+    try:
+        # 2. FFmpeg fade-to-black + soft transition detection (supplements PySceneDetect)
         proc = subprocess.run(
             [
                 "ffmpeg", "-hide_banner", "-i", video_path,
-                "-vf", "select='gt(scene,0.28)',showinfo",
+                "-vf", "blackdetect=d=0.14:pix_th=0.10,select='gt(scene,0.16)',showinfo",
                 "-f", "null", "-",
             ],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
             **no_window_kwargs(),
         )
         for line in (proc.stderr or "").splitlines():
+            bm_end = _BLACK_END_RE.search(line)
+            if bm_end:
+                t = float(bm_end.group(1))
+                if 1.5 < t < max(2.0, duration - 1.5):
+                    fade_cuts.append(round(t, 2))
+            else:
+                bm_start = _BLACK_START_RE.search(line)
+                if bm_start:
+                    t = float(bm_start.group(1))
+                    if 1.5 < t < max(2.0, duration - 1.5):
+                        fade_cuts.append(round(t, 2))
             m = _PTS_RE.search(line)
             if m:
                 t = float(m.group(1))
-                if 1.8 < t < max(2.2, duration - 1.8):
-                    raw_cuts.append(round(t, 2))
+                if 1.5 < t < max(2.0, duration - 1.5):
+                    soft_cuts.append(round(t, 2))
     except Exception as exc:
         logger.warning("FFmpeg scene detection fallback (%s)", exc)
 
+    # Secondary higher-confidence cut list (>= 0.25) so true shot cuts beat minor motion jitter
+    try:
+        proc_hi = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-i", video_path,
+                "-vf", "select='gt(scene,0.25)',showinfo",
+                "-f", "null", "-",
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            **no_window_kwargs(),
+        )
+        for line in (proc_hi.stderr or "").splitlines():
+            m = _PTS_RE.search(line)
+            if m:
+                t = float(m.group(1))
+                if 1.5 < t < max(2.0, duration - 1.5):
+                    strong_cuts.append(round(t, 2))
+    except Exception:
+        pass
+
+    # Merge fades + strong cuts first; use soft cuts to fill gaps where shots have gentle transitions
+    primary_cuts = sorted(set(fade_cuts + strong_cuts))
+    if len(primary_cuts) < max(2, int(duration / 18.0)) and soft_cuts:
+        primary_cuts = sorted(set(primary_cuts + soft_cuts))
+
     filtered_cuts: list[float] = []
     last_cut = 0.0
-    for c in sorted(raw_cuts):
-        if c - last_cut >= min_scene_sec and (duration - c) >= 2.5:
+    for c in primary_cuts:
+        if c - last_cut >= min_scene_sec and (duration - c) >= 2.2:
             filtered_cuts.append(c)
             last_cut = c
 
+    # Subdivide any overly long continuous shot (> max_single_scene_sec) so narration never drifts
+    def _subdivide_long_spans(cuts: list[float]) -> list[float]:
+        pts = [0.0, *cuts, duration]
+        new_cuts = list(cuts)
+        for i in range(len(pts) - 1):
+            a, b = pts[i], pts[i + 1]
+            span = b - a
+            if span <= max_single_scene_sec:
+                continue
+            pieces = max(2, round(span / 9.5))
+            step = span / pieces
+            for k in range(1, pieces):
+                target_t = a + k * step
+                # Prefer a real soft visual change near the ideal split point (+/- 2.2s)
+                near_soft = [sc for sc in soft_cuts if (target_t - 2.2) <= sc <= (target_t + 2.2)]
+                chosen = min(near_soft, key=lambda x: abs(x - target_t)) if near_soft else round(target_t, 2)
+                if (chosen - a) >= 2.5 and (b - chosen) >= 2.5:
+                    new_cuts.append(round(chosen, 2))
+        deduped: list[float] = []
+        prev = 0.0
+        for c in sorted(set(new_cuts)):
+            if c - prev >= max(2.4, min_scene_sec * 0.8) and (duration - c) >= 2.0:
+                deduped.append(c)
+                prev = c
+        return deduped
+
+    filtered_cuts = _subdivide_long_spans(filtered_cuts)
+
+    # Cap total scenes by iteratively merging the shortest adjacent span
     while len(filtered_cuts) + 1 > max_scenes:
         pts = [0.0, *filtered_cuts, duration]
         durations = [pts[i + 1] - pts[i] for i in range(len(pts) - 1)]
@@ -390,18 +492,42 @@ def detect_video_scenes(
                 "beat": i + 1,
                 "start_sec": round(i * step, 2),
                 "end_sec": round(duration if i == count - 1 else (i + 1) * step, 2),
+                "cut_type": "paced",
             }
             for i in range(count)
         ]
 
+    fade_set = set(fade_cuts)
+    strong_set = set(strong_cuts)
     boundaries = [0.0, *filtered_cuts, round(duration, 2)]
-    return [
-        {"beat": i + 1, "start_sec": boundaries[i], "end_sec": boundaries[i + 1]}
-        for i in range(len(boundaries) - 1)
-    ]
+    results: list[dict[str, Any]] = []
+    for i in range(len(boundaries) - 1):
+        s_t = boundaries[i]
+        e_t = boundaries[i + 1]
+        if i == 0:
+            ctype = "opening"
+        elif s_t in fade_set:
+            ctype = "fade"
+        elif s_t in strong_set:
+            ctype = "cut"
+        else:
+            ctype = "paced"
+        results.append(
+            {
+                "beat": i + 1,
+                "start_sec": s_t,
+                "end_sec": e_t,
+                "cut_type": ctype,
+            }
+        )
+    return results
 
 
 def _get_audio_duration(path: Path) -> float:
+    from app.services.media_tools import has_ffprobe, probe_duration
+
+    if not has_ffprobe():
+        return probe_duration(path)
     out = subprocess.check_output(
         [
             "ffprobe", "-v", "error",
@@ -457,6 +583,7 @@ async def generate_narrator_script(
     caption_script: CaptionScriptMode = "native",
     tone: NarratorTone = "satire",
     learning_context: str = "",
+    allow_short_draft: bool = False,
 ) -> dict[str, Any]:
     """Understand the full video + scene cuts and write a continuous, flowing Story-First narrative with zero gaps."""
     if not get_gemini_keys(api_key):
@@ -464,7 +591,30 @@ async def generate_narrator_script(
 
     info = await asyncio.to_thread(probe_video_info, video_path)
     duration = max(5.0, info["duration"])
-    scenes = await asyncio.to_thread(detect_video_scenes, video_path, duration)
+    raw_scenes = await asyncio.to_thread(
+        detect_video_scenes, video_path, duration, 3.5, max(4, min(20, round(duration / 6.5))), 14.0
+    )
+    if len(raw_scenes) >= 2:
+        intro = dict(raw_scenes[0])
+        if float(intro["end_sec"]) > 9.0:
+            intro["end_sec"] = 7.5
+            raw_scenes[1] = {**raw_scenes[1], "start_sec": 7.5}
+        min_rest = 6.5 if duration <= 65.0 else 10.5
+        grouped_rest: list[dict[str, Any]] = []
+        for s in raw_scenes[1:]:
+            if not grouped_rest:
+                grouped_rest.append(dict(s))
+            else:
+                cur_dur = float(grouped_rest[-1]["end_sec"]) - float(grouped_rest[-1]["start_sec"])
+                if cur_dur < min_rest:
+                    grouped_rest[-1]["end_sec"] = float(s["end_sec"])
+                else:
+                    grouped_rest.append(dict(s))
+        scenes = [intro, *grouped_rest]
+        for idx, sc in enumerate(scenes):
+            sc["beat"] = idx + 1
+    else:
+        scenes = raw_scenes
 
     # Calibrate words/sec per language so EVERY scene's voice fits its exact video timestamps
     wps = WORDS_PER_SEC_BY_LANG.get(language, 2.0)
@@ -495,17 +645,20 @@ CRITICAL SYNC & QUALITY RULES (FOLLOW STRICTLY):
    - Each beat's `narration` MUST directly correspond to the exact characters, actions, expressions, or dialogue happening on screen between `start_sec` and `end_sec`.
    - NEVER describe a scene early or late! If a character laughs, enters a room, cooks, rides a bike, or reacts at 18.0s–25.0s, that reaction MUST be narrated inside that exact beat — not in Beat 1 or Beat 5.
    - You may add witty inner thoughts, emotional commentary, or extra storytelling flavor ONLY after anchoring what is visibly happening in that beat, and ONLY while staying within that beat's STRICT MAX word limit!
-2. **Character & Emotion Awareness:**
+2. **Look-Ahead Montage Flow & Continuous Story:**
+   - First understand the entire video from 0.0s to {duration:.1f}s so every beat knows what scene comes NEXT.
+   - Keep each beat's line short, cute, conversational, and punchy (around 6-14 words per scene) so it breathes naturally with the visuals instead of sounding rushed.
+3. **Character & Emotion Awareness:**
    - For each beat, identify who is on screen (`characters`) and choose the exact matching `emotion` from: `"excited"`, `"funny"`, `"surprised"`, `"warm"`, `"emotional"`, `"suspense"`, `"calm"`.
    - Adapt the storytelling perspective naturally to the characters and mood of the video (whether it's a cute 2D story, family comedy, emotional moment, travel vlog, or dramatic twist).
-3. **All Spoken Dialogue Absorbed into Target Language:**
-   - Original video audio will be **muted completely** and replaced with our voice + mood music.
+4. **All Spoken Dialogue Absorbed into Target Language:**
+   - Original ambient sound is kept softly in the background while our cute voice leads the story.
    - Whenever anyone speaks on screen in another language, weave what they say cleanly into the {language.upper()} narration during THAT exact beat — ZERO foreign-script words!
-4. **Exact Word-Budget Discipline (Works for ANY Video Length):**
+5. **Exact Word-Budget Discipline (Works for ANY Video Length):**
    - Respect EACH beat's word target (~{wps:.2f} words/sec for {language}) and NEVER exceed its STRICT MAX words. This guarantees the voice and captions stay 100% locked to the video whether the clip is 15 seconds, 2 minutes, or 5 minutes long.
-5. **Retention & Cover:**
+6. **Retention, Subscribe Ending & Cover:**
    - Beat 1: Open with a punchy, curiosity-sparking line grounded in the opening visual/character so viewers don't scroll away.
-   - Final Beat: Land the emotional/funny payoff cleanly before {duration:.1f}s + a brief, natural subscribe nudge if time allows.
+   - Final Beat (CRITICAL): Reserve the final 5–7 words specifically as a natural, cute Subscribe CTA sentence (e.g., in Telugu: `"ఇలాంటి మరిన్ని వీడియోస్ కోసం మన ఛానెల్‌ని సబ్‌స్క్రైబ్ చేసుకోండి!"`, in Hindi: `"ऐसे ही और वीडियो के लिए चैनल को सब्सक्राइब ज़रूर करें!"`, in English: `"Hit subscribe so you don't miss the next story!"`) fitting cleanly inside the final beat's word budget before {duration:.1f}s!
    - `hook_headline`: 3–5 word curiosity/reaction banner (max 28 chars) in {language} with **ZERO emojis**.
    - `thumbnail_timestamp`: float seconds (0.5 to {max(1.0, duration - 0.5):.1f}) of the most expressive hero frame.
    - `music_mood`: one of `"romantic_warm"`, `"cozy_lofi"`, `"emotional_piano"`, `"playful_quirky"`, `"dramatic_twist"`.
@@ -588,9 +741,21 @@ Return ONLY valid JSON (no markdown fences):
             best_model = ""
             best_words = 0
 
+            # Attach labeled middle keyframes per chapter so Gemini anchors visuals to exact timestamps
+            from app.services.lab_studio import _extract_scene_keyframes
+
+            kf_items = _extract_scene_keyframes(Path(video_path), scenes)
+            draft_contents: list[Any] = [video_file]
+            if kf_items:
+                draft_contents.append("LABELED CHAPTER KEYFRAMES (exact visual anchor for each chapter):")
+                for sc, jpg_bytes in kf_items:
+                    draft_contents.append(f"Chapter {sc['beat']} ({sc['start_sec']:.1f}s -> {sc['end_sec']:.1f}s):")
+                    draft_contents.append(types.Part.from_bytes(data=jpg_bytes, mime_type="image/jpeg"))
+            draft_contents.append(prompt)
+
             # 1. Draft: try each model until one returns a FULL-LENGTH script (keep the longest as fallback)
             for model_name in _GEMINI_SCRIPT_MODELS:
-                draft = _gen_json(model_name, [video_file, prompt], 0.80)
+                draft = _gen_json(model_name, draft_contents, 0.80)
                 if draft is None:
                     continue
                 words = _count_words(draft)
@@ -632,7 +797,7 @@ Return ONLY valid JSON (no markdown fences):
 
             if best is None:
                 raise RuntimeError(f"All Gemini models failed for narration: {last_err}")
-            if best_words < int(total_target_words * 0.80):
+            if not allow_short_draft and best_words < int(total_target_words * 0.80):
                 raise ScriptTooShortError(
                     f"Gemini script models are overloaded right now (503) — the script came back with only "
                     f"{best_words} of ~{total_target_words} words needed for this {duration:.0f}s video, which would "
@@ -653,12 +818,18 @@ Return ONLY valid JSON (no markdown fences):
     raw_beats = parsed_res.get("beats") or []
     final_words = sum(len(str(b.get("narration") or "").split()) for b in raw_beats)
     # FAIL-SAFE: never hand a too-short script to TTS (it would waste quota and leave silence at the end)
+    short_warning: Optional[str] = None
     if final_words < int(total_target_words * 0.80):
-        raise ScriptTooShortError(
-            f"Gemini script models are overloaded right now (503) — the script came back with only "
-            f"{final_words} of ~{total_target_words} words needed for this {duration:.0f}s video, which would "
-            f"leave silence after ~{round(final_words / max(0.5, wps))}s. No voice quota was used. "
-            f"Please try again in 1-2 minutes."
+        if not allow_short_draft:
+            raise ScriptTooShortError(
+                f"Gemini script models are overloaded right now (503) — the script came back with only "
+                f"{final_words} of ~{total_target_words} words needed for this {duration:.0f}s video, which would "
+                f"leave silence after ~{round(final_words / max(0.5, wps))}s. No voice quota was used. "
+                f"Please try again in 1-2 minutes."
+            )
+        short_warning = (
+            f"Draft has {final_words}/{total_target_words} words (~{round(final_words / max(0.5, wps))}s for {duration:.0f}s video). "
+            f"Expand a few beats before clicking Render Edited Script."
         )
     dominant_gender = str(parsed_res.get("dominant_gender") or "female").strip().lower()
     if dominant_gender not in ("female", "male"):
@@ -737,6 +908,7 @@ Return ONLY valid JSON (no markdown fences):
         "api_key_label": script_key_label,
         "duration": duration,
         "video_info": info,
+        "short_warning": short_warning,
     }
 
 
@@ -944,6 +1116,7 @@ def _align_voice_and_captions_to_beats(
     narrated_beats: list[dict[str, Any]],
     video_dur: float,
     tmp_dir: Path,
+    use_whisper_sync: bool = True,
 ) -> Optional[tuple[Path, list[dict[str, Any]], float]]:
     """Slice single-pass cute TTS audio at natural breath pauses and lock each beat + its captions to its video scene."""
     if not narrated_beats:
@@ -963,31 +1136,41 @@ def _align_voice_and_captions_to_beats(
     cuts: list[int] = [0]
 
     if len(narrated_beats) >= 2:
-        win = max(1, int(sr * 0.07))
-        hop = max(1, int(sr * 0.015))
-        global_rms = float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2))) + 1.0
-        cum_w = 0.0
-        for w in beat_weights[:-1]:
-            cum_w += w
-            est_idx = int((cum_w / total_w) * len(pcm))
-            radius = int(sr * 2.8)
-            search_lo = max(cuts[-1] + int(sr * 0.45), est_idx - radius)
-            search_hi = min(len(pcm) - int(sr * 0.45), est_idx + radius)
-            if search_hi <= search_lo + win:
-                cuts.append(max(cuts[-1] + 1, min(len(pcm) - 1, est_idx)))
-                continue
-            best_pos = est_idx
-            best_score = float("inf")
-            for pos in range(search_lo, search_hi - win, hop):
-                seg = pcm[pos : pos + win].astype(np.float32)
-                local_rms = float(np.sqrt(np.mean(seg * seg))) / global_rms
-                dist_penalty = 0.18 * (abs((pos + win // 2) - est_idx) / float(radius))
-                score = local_rms + dist_penalty
-                if score < best_score:
-                    best_score = score
-                    best_pos = pos + (win // 2)
-            cuts.append(best_pos)
-    cuts.append(len(pcm))
+        whisper_cuts = None
+        if use_whisper_sync:
+            from app.services.lab_studio import _whisper_chapter_splits
+
+            whisper_cuts = _whisper_chapter_splits(raw_voice_path, narrated_beats, len(pcm), sr)
+        if whisper_cuts and len(whisper_cuts) == len(narrated_beats) + 1:
+            cuts = whisper_cuts
+        else:
+            win = max(1, int(sr * 0.07))
+            hop = max(1, int(sr * 0.015))
+            global_rms = float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2))) + 1.0
+            cum_w = 0.0
+            for w in beat_weights[:-1]:
+                cum_w += w
+                est_idx = int((cum_w / total_w) * len(pcm))
+                radius = int(sr * 2.8)
+                search_lo = max(cuts[-1] + int(sr * 0.45), est_idx - radius)
+                search_hi = min(len(pcm) - int(sr * 0.45), est_idx + radius)
+                if search_hi <= search_lo + win:
+                    cuts.append(max(cuts[-1] + 1, min(len(pcm) - 1, est_idx)))
+                    continue
+                best_pos = est_idx
+                best_score = float("inf")
+                for pos in range(search_lo, search_hi - win, hop):
+                    seg = pcm[pos : pos + win].astype(np.float32)
+                    local_rms = float(np.sqrt(np.mean(seg * seg))) / global_rms
+                    dist_penalty = 0.18 * (abs((pos + win // 2) - est_idx) / float(radius))
+                    score = local_rms + dist_penalty
+                    if score < best_score:
+                        best_score = score
+                        best_pos = pos + (win // 2)
+                cuts.append(best_pos)
+            cuts.append(len(pcm))
+    else:
+        cuts.append(len(pcm))
 
     out_samples = int(math.ceil(video_dur * sr))
     canvas = np.zeros(out_samples, dtype=np.int16)
@@ -1010,6 +1193,9 @@ def _align_voice_and_captions_to_beats(
             scene_limit = video_dur - 0.15
 
         place_at = max(cursor_sample, int(max(0.18, b_start) * sr))
+        if idx > 0:
+            # Cap silent gap between beats to <= 0.48s so voice never waits awkwardly
+            place_at = min(place_at, cursor_sample + int(0.48 * sr))
         if place_at >= out_samples - int(0.2 * sr):
             break
 
@@ -1046,7 +1232,7 @@ async def render_narrated_video(
     tone: NarratorTone = "satire",
     voice_override: Optional[str] = None,
     include_captions: bool = True,
-    duck_original_audio: float = 0.0,  # Original audio is muted completely to prevent Hindi clash & claims
+    duck_original_audio: float = 0.25,  # Keep 25% original ambient audio under voiceover (rain, cooking, footsteps)
     clean_2d_hook: bool = True,
     hook_headline: str = "",
     show_progress_bar: bool = True,
@@ -1058,6 +1244,12 @@ async def render_narrated_video(
     thumbnail_timestamp: float = 1.5,
     prepend_hook_cover: bool = True,
     thumbnail_output_path: Optional[str] = None,
+    rate: int = 5,
+    pitch: int = 2,
+    volume_db: float = 3.0,
+    cuteness: int = 20,
+    allow_edge_fallback: bool = True,
+    use_whisper_sync: bool = True,
 ) -> dict[str, Any]:
     """Mute original audio completely, synthesize per-video mood music + cute continuous voice + Frame-0 hook thumbnail."""
     if not beats:
@@ -1082,9 +1274,9 @@ async def render_narrated_video(
 
     # FAIL-SAFE (also covers edited/old beats from the editor): refuse BEFORE spending TTS quota
     spoken_words = len(full_spoken.split())
-    est_voice_sec = spoken_words / max(0.5, WORDS_PER_SEC_BY_LANG.get(language, 2.2))
-    if video_dur >= 20 and est_voice_sec < video_dur * 0.75:
-        need_words = round((video_dur - 1.0) * WORDS_PER_SEC_BY_LANG.get(language, 2.2))
+    est_voice_sec = spoken_words / max(0.5, WORDS_PER_SEC_BY_LANG.get(language, 1.35))
+    if video_dur >= 20 and est_voice_sec < video_dur * 0.65:
+        need_words = round((video_dur - 1.0) * WORDS_PER_SEC_BY_LANG.get(language, 1.35))
         raise ScriptTooShortError(
             f"This script has only {spoken_words} words (~{est_voice_sec:.0f}s of voice) for a {video_dur:.0f}s video — "
             f"the voice would stop early. About {need_words} words are needed. No voice quota was used. "
@@ -1148,18 +1340,19 @@ async def render_narrated_video(
         # Try gemini-2.5-flash-preview-tts across ALL active keys first (exact original cute Leda voice),
         # then fall back to newer Gemini TTS models before ever touching edge-tts.
         if get_gemini_keys(api_key) and len(full_spoken) <= 6500:
-            tts_prompt = (
-                f"Read the following {language} story aloud continuously in {tone_desc} ({tone} style) "
-                "with genuine charm, cute emotion, smooth natural flow, and NO long dead-air pauses:\n\n"
-                + full_spoken
-            )
+            from app.services.lab_studio import _build_leda_tts_prompt
+
+            tts_prompt = _build_leda_tts_prompt(full_spoken, gemini_voice, language, cuteness, narrated_beats)
             pcm_bytes: Optional[bytes] = None
             for tts_model in _GEMINI_TTS_MODELS:
                 try:
                     def _call_model_with_key(active_key: str, _m: str = tts_model) -> tuple[bytes, str]:
                         if is_model_exhausted_today(active_key, _m):
                             raise RuntimeError(f"{_m} already exhausted today on {get_key_slot_label(active_key)}")
-                        client = genai.Client(api_key=active_key.strip())
+                        client = genai.Client(
+                            api_key=active_key.strip(),
+                            http_options=types.HttpOptions(api_version="v1beta"),
+                        )
                         try:
                             resp = client.models.generate_content(
                                 model=_m,
@@ -1195,9 +1388,16 @@ async def render_narrated_video(
                 await asyncio.to_thread(_write_pcm_wav, pcm_bytes, raw_voice_path, 24000)
                 used_voice = f"{gemini_voice} ({tts_key_label} · {tts_model_used})"
             else:
+                if not allow_edge_fallback:
+                    raise RuntimeError(
+                        "All configured Gemini API keys & TTS models are exhausted or failed. "
+                        "Add another Gemini key in Settings or enable Edge TTS fallback."
+                    )
                 logger.warning("All Gemini TTS models/keys exhausted; falling back to cute edge-tts")
                 tts_engine = "edge_tts"
         else:
+            if not allow_edge_fallback:
+                raise RuntimeError("Gemini TTS is disabled or script exceeded 6500 chars and Edge TTS fallback is off.")
             tts_engine = "edge_tts"
 
         # 2. Automatic fallback to continuous edge-tts ONLY if every Gemini TTS model & key is exhausted
@@ -1226,32 +1426,85 @@ async def render_narrated_video(
             fallback_mp3.write_bytes(bytes(audio_chunks))
             raw_voice_path = fallback_mp3
 
-        # 3. Continuous, gap-free voice playback at natural 1.0x Leda pitch/speed (never slow-slur < 0.97x)
-        voice_dur = await asyncio.to_thread(_get_audio_duration, raw_voice_path)
-        target_dur = max(1.0, video_dur - 0.8)
-        tempo = 1.0
-        if voice_dur > target_dur:
-            tempo = max(1.0, min(1.08, voice_dur / target_dur))
-        elif voice_dur < target_dur * 0.95:
-            tempo = max(0.97, voice_dur / target_dur)
-        eff_dur = voice_dur / tempo
-        voice_start_pad = 0.20
+        # Apply Lab-matched cute vocal mastering chain (highpass, pitch/formant lift, warmth/air EQ, boost, limiter)
+        if tts_engine == "gemini" and (rate != 0 or pitch != 0 or volume_db != 0.0 or cuteness != 0):
+            from app.services.lab_studio import _build_atempo_chain
 
-        if (
+            fx_filters: list[str] = ["highpass=f=85"]
+            eff_p = (pitch * 0.004) + (cuteness * 0.0020)
+            p_mult = max(0.88, min(1.13, 1.0 + eff_p))
+            s_mult = max(0.65, min(1.50, 1.0 + (rate / 100.0)))
+            if abs(p_mult - 1.0) >= 0.004:
+                fx_filters.append(f"asetrate=24000*{p_mult:.4f},aresample=24000")
+                fx_filters.extend(_build_atempo_chain((1.0 / p_mult) * s_mult))
+            elif abs(s_mult - 1.0) >= 0.005:
+                fx_filters.extend(_build_atempo_chain(s_mult))
+            if cuteness > 0:
+                fx_filters.append(f"equalizer=f=230:t=q:w=1.2:g={min(2.2, 0.8 + cuteness * 0.035):.2f}")
+                fx_filters.append("equalizer=f=2900:t=q:w=1.8:g=-1.2")
+                fx_filters.append(f"treble=g={min(4.8, 1.0 + cuteness * 0.095):.2f}:f=6200")
+            elif cuteness < 0:
+                fx_filters.append(f"bass=g={min(3.5, abs(cuteness) * 0.15):.2f}:f=180")
+            if volume_db != 0.0:
+                fx_filters.append(f"volume={volume_db:+.1f}dB")
+            fx_filters.append("alimiter=limit=0.95:attack=5:release=50")
+            mastered_wav = tmp_dir / "mastered_voice.wav"
+            m_proc = await asyncio.to_thread(
+                subprocess.run,
+                ["ffmpeg", "-y", "-i", str(raw_voice_path), "-af", ",".join(fx_filters), "-ar", "24000", "-ac", "1", str(mastered_wav)],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, **no_window_kwargs(),
+            )
+            if m_proc.returncode == 0 and mastered_wav.is_file():
+                raw_voice_path = mastered_wav
+
+        # 3. Beat-locked Whisper/RMS voice + caption alignment (matches YouTube Lab)
+        voice_dur = await asyncio.to_thread(_get_audio_duration, raw_voice_path)
+        tempo = 1.0
+        voice_start_pad = 0.20
+        eff_dur = voice_dur
+
+        aligned_res = None
+        if not (
             edge_events
             and len(edge_events) >= max(3, int(len(full_caption_tokens) * 0.7))
             and caption_script == "native"
         ):
-            ev_count = len(edge_events)
-            for idx, tok in enumerate(full_caption_tokens):
-                ev_i = min(ev_count - 1, round(idx * (ev_count - 1) / max(1, len(full_caption_tokens) - 1))) if len(full_caption_tokens) > 1 else 0
-                w_s = voice_start_pad + (edge_events[ev_i]["start"] / tempo)
-                w_e = voice_start_pad + (edge_events[ev_i]["end"] / tempo)
-                if idx + 1 < len(full_caption_tokens) and ev_count > ev_i + 1:
-                    w_e = min(w_e, voice_start_pad + (edge_events[ev_i + 1]["start"] / tempo))
-                all_words.append({"word": tok, "start": w_s, "end": max(w_s + 0.05, w_e)})
+            aligned_res = await asyncio.to_thread(
+                _align_voice_and_captions_to_beats,
+                raw_voice_path,
+                narrated_beats,
+                video_dur,
+                tmp_dir,
+                use_whisper_sync,
+            )
+
+        if aligned_res is not None:
+            raw_voice_path, all_words, eff_dur = aligned_res
+            tempo = 1.0
+            voice_start_pad = 0.0
         else:
-            all_words = _build_weighted_word_timings(full_caption_tokens, voice_start_pad, eff_dur)
+            target_dur = max(1.0, video_dur - 0.8)
+            if voice_dur > target_dur:
+                tempo = max(1.0, min(1.08, voice_dur / target_dur))
+            elif voice_dur < target_dur * 0.95:
+                tempo = max(0.97, voice_dur / target_dur)
+            eff_dur = voice_dur / tempo
+
+            if (
+                edge_events
+                and len(edge_events) >= max(3, int(len(full_caption_tokens) * 0.7))
+                and caption_script == "native"
+            ):
+                ev_count = len(edge_events)
+                for idx, tok in enumerate(full_caption_tokens):
+                    ev_i = min(ev_count - 1, round(idx * (ev_count - 1) / max(1, len(full_caption_tokens) - 1))) if len(full_caption_tokens) > 1 else 0
+                    w_s = voice_start_pad + (edge_events[ev_i]["start"] / tempo)
+                    w_e = voice_start_pad + (edge_events[ev_i]["end"] / tempo)
+                    if idx + 1 < len(full_caption_tokens) and ev_count > ev_i + 1:
+                        w_e = min(w_e, voice_start_pad + (edge_events[ev_i + 1]["start"] / tempo))
+                    all_words.append({"word": tok, "start": w_s, "end": max(w_s + 0.05, w_e)})
+            else:
+                all_words = _build_weighted_word_timings(full_caption_tokens, voice_start_pad, eff_dur)
 
         def _mux() -> None:
             filter_parts: list[str] = []
@@ -1289,31 +1542,41 @@ async def render_narrated_video(
 
             t_flt = f"atempo={tempo:.4f}," if abs(tempo - 1.0) > 0.005 else ""
             delay_ms = round(voice_start_pad * 1000)
+            delay_flt = f"adelay={delay_ms}|{delay_ms}," if delay_ms > 0 else ""
 
             cmd = ["ffmpeg", "-y", "-i", input_path, "-i", str(raw_voice_path)]
             next_idx = 2
 
-            # Always MUTE original video audio [0:a] 100%; mix voiceover + dynamic mood BGM!
+            # Mix voiceover + optional 25% original ambient audio + optional dynamic mood BGM
             filter_parts.append(
                 f"[1:a]aformat=sample_rates=44100:channel_layouts=stereo,{t_flt}"
-                f"adelay={delay_ms}|{delay_ms},volume=1.45[vo]"
+                f"{delay_flt}volume=1.45[vo]"
             )
+            mix_labels = ["[vo]"]
+            if info.get("has_audio") and duck_original_audio > 0.01:
+                filter_parts.append(
+                    f"[0:a]aformat=sample_rates=44100:channel_layouts=stereo,volume={duck_original_audio:.2f}[orig]"
+                )
+                mix_labels.append("[orig]")
             if bgm_path and bgm_path.is_file():
                 bgm_idx = next_idx
                 next_idx += 1
                 cmd.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
                 fade_out_st = max(0.5, round(video_dur - 1.0, 2))
+                bgm_vol = bgm_volume * (0.55 if "[orig]" in mix_labels else 1.0)
                 filter_parts.append(
                     f"[{bgm_idx}:a]atrim=0:{video_dur:.2f},asetpts=PTS-STARTPTS,"
                     f"aformat=sample_rates=44100:channel_layouts=stereo,"
-                    f"volume={bgm_volume:.2f},afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out_st}:d=1.0[bgm]"
+                    f"volume={bgm_vol:.2f},afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out_st}:d=1.0[bgm]"
                 )
+                mix_labels.append("[bgm]")
+            if len(mix_labels) > 1:
                 filter_parts.append(
-                    "[vo][bgm]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,"
-                    "loudnorm=I=-14:TP=-1:LRA=11[aout]"
+                    f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=longest:dropout_transition=0:normalize=0,"
+                    "alimiter=limit=0.95:attack=5:release=50,loudnorm=I=-14:TP=-1:LRA=11[aout]"
                 )
             else:
-                filter_parts.append("[vo]loudnorm=I=-14:TP=-1:LRA=11[aout]")
+                filter_parts.append("[vo]alimiter=limit=0.95:attack=5:release=50,loudnorm=I=-14:TP=-1:LRA=11[aout]")
 
             # Overlay AI Hook Thumbnail cleanly on Frames 0..5 (0.00s -> 0.18s) as built-in cover!
             if cover_path and cover_path.is_file():

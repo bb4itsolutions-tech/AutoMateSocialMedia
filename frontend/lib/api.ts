@@ -204,7 +204,17 @@ export const createJob = (instagram_url: string) =>
 export const confirmJob = (
   jobId: string,
   payload: { title: string; description: string; tags: string[]; privacy_status?: string; channel?: string }
-) => request<Job>(`/api/jobs/${encodeURIComponent(jobId)}/confirm`, { method: "PUT", body: JSON.stringify(payload) });
+) =>
+  request<Job>(`/api/jobs/${encodeURIComponent(jobId)}/confirm`, {
+    method: "PUT",
+    body: JSON.stringify({
+      final_title: payload.title,
+      final_description: payload.description,
+      final_tags: payload.tags,
+      privacy: payload.privacy_status || "public",
+      target_channel: payload.channel || "ig",
+    }),
+  });
 export const deleteJob = (jobId: string) =>
   request<void>(`/api/jobs/${encodeURIComponent(jobId)}`, { method: "DELETE" });
 
@@ -219,8 +229,8 @@ export const downloadToLibrary = (url: string, account?: string) =>
 export const downloadBatchToLibrary = (urls: string[], account?: string) =>
   request("/api/library/download", { method: "POST", body: JSON.stringify({ urls, account: account || null }) });
 export const getLibraryAccounts = () => request<string[]>("/api/library/accounts");
-export const sendLibraryToJob = (itemId: string) =>
-  request<Job>(`/api/library/${encodeURIComponent(itemId)}/to-job`, { method: "POST" });
+export const sendLibraryToJob = (itemId: string, skipMetadata = false) =>
+  request<Job>(`/api/library/${encodeURIComponent(itemId)}/to-job${skipMetadata ? "?skip_metadata=true" : ""}`, { method: "POST" });
 export const uploadLibraryNow = (itemId: string) =>
   request(`/api/library/${encodeURIComponent(itemId)}/upload-now`, { method: "POST" });
 export const safetyCheckLibraryItem = (itemId: string) =>
@@ -360,8 +370,10 @@ export const generateYouTubeLabScript = (payload: {
   duration_sec?: number;
   current_script?: string;
   edit_instruction?: string;
+  beats?: LabScriptBeat[];
+  tone?: string;
 }) =>
-  request<{ script: string; hook: string; model_used?: string }>("/api/lab/youtube/script", {
+  request<{ script: string; hook: string; beats?: LabScriptBeat[]; model_used?: string }>("/api/lab/youtube/script", {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -378,11 +390,15 @@ export const generateLabVoice = (payload: {
   target_duration_sec?: number;
   auto_fit_to_video?: boolean;
   beats?: LabScriptBeat[];
+  use_whisper_sync?: boolean;
 }) =>
   request<{
     audio_url: string;
     audio_path: string;
     audio_duration_sec?: number;
+    max_gap_sec?: number;
+    aligned_to_scenes?: boolean;
+    sync_method?: string;
     voice: string;
     engine?: string;
     tts_model?: string;
@@ -425,8 +441,22 @@ export interface LabScriptBeat {
   beat: number;
   start_sec: number;
   end_sec: number;
+  cut_type?: string;
+  characters?: string;
+  emotion?: string;
   visual_summary?: string;
   narration: string;
+  target_words?: number;
+  word_count?: number;
+}
+
+export interface LabStoryOverview {
+  theme?: string;
+  story_arc?: string;
+  characters?: string[];
+  overall_mood?: string;
+  hook_angle?: string;
+  original_audio_notes?: string;
 }
 
 export const generateScriptFromVideo = (payload: {
@@ -434,10 +464,13 @@ export const generateScriptFromVideo = (payload: {
   language?: string;
   duration_sec?: number;
   instruction?: string;
+  tone?: string;
+  use_keyframes?: boolean;
 }) =>
   request<{
     script: string;
     hook: string;
+    story_overview?: LabStoryOverview;
     beats?: LabScriptBeat[];
     model_used?: string;
     api_key_label?: string;
@@ -469,6 +502,8 @@ export const renderYouTubeLabPreview = (payload: {
   voice?: string;
   rate?: number;
   pitch?: number;
+  volume_db?: number;
+  cuteness?: number;
   banner_text?: string;
   subscribe_enabled?: boolean;
   subscribe_text?: string;
@@ -512,6 +547,7 @@ export const narrateScriptJob = (
     duration?: number;
     model?: string;
     api_key_label?: string;
+    short_warning?: string | null;
     beats: Array<{
       beat: number;
       start_sec: number;
@@ -544,6 +580,12 @@ export const narrateJob = (
     music_mood?: string;
     music_bpm?: number;
     thumbnail_timestamp?: number;
+    rate?: number;
+    pitch?: number;
+    volume_db?: number;
+    cuteness?: number;
+    allow_edge_fallback?: boolean;
+    use_whisper_sync?: boolean;
     custom_beats?: any[];
   }
 ) => request<any>(`/api/jobs/${encodeURIComponent(jobId)}/narrate`, { method: "POST", body: JSON.stringify(payload) });

@@ -17,3 +17,8 @@ mediapipe
 numpy
 pillow
 playwright
+edge-tts
+nudenet
+imageio-ffmpeg
+scenedetect
+faster-whisper

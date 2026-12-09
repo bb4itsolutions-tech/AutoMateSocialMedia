@@ -81,6 +81,8 @@ class YouTubeScriptRequest(BaseModel):
     duration_sec: int = 35
     current_script: str = ""
     edit_instruction: str = ""
+    beats: Optional[list[dict[str, Any]]] = None
+    tone: str = "storytelling"
 
 
 class LabVoiceRequest(BaseModel):
@@ -95,6 +97,7 @@ class LabVoiceRequest(BaseModel):
     target_duration_sec: float = 0.0
     auto_fit_to_video: bool = False
     beats: Optional[list[dict[str, Any]]] = None
+    use_whisper_sync: bool = True
 
 
 class YouTubeDownloadVideoRequest(BaseModel):
@@ -106,6 +109,8 @@ class YouTubeScriptFromVideoRequest(BaseModel):
     language: str = "english"
     duration_sec: int = 35
     instruction: str = ""
+    tone: str = "storytelling"
+    use_keyframes: bool = True
 
 
 class YouTubePackageRequest(BaseModel):
@@ -122,6 +127,8 @@ class YouTubeRenderRequest(BaseModel):
     voice: str = "en-US-AndrewNeural"
     rate: int = 0
     pitch: int = 0
+    volume_db: float = 0.0
+    cuteness: int = 0
     banner_text: str = ""
     subscribe_enabled: bool = True
     subscribe_text: str = "Subscribe"
@@ -245,6 +252,8 @@ async def lab_youtube_script(payload: YouTubeScriptRequest) -> dict[str, Any]:
             duration_sec=payload.duration_sec,
             current_script=payload.current_script,
             edit_instruction=payload.edit_instruction,
+            beats=payload.beats,
+            tone=payload.tone,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -265,6 +274,7 @@ async def lab_voice_generate(payload: LabVoiceRequest) -> dict[str, Any]:
             target_duration_sec=payload.target_duration_sec,
             auto_fit_to_video=payload.auto_fit_to_video,
             beats=payload.beats,
+            use_whisper_sync=payload.use_whisper_sync,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -311,6 +321,8 @@ async def lab_youtube_script_from_video(payload: YouTubeScriptFromVideoRequest) 
             language=payload.language,
             duration_sec=payload.duration_sec,
             instruction=payload.instruction,
+            tone=payload.tone,
+            use_keyframes=payload.use_keyframes,
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -341,6 +353,8 @@ async def lab_youtube_render(payload: YouTubeRenderRequest) -> dict[str, Any]:
             voice=payload.voice,
             rate=payload.rate,
             pitch=payload.pitch,
+            volume_db=payload.volume_db,
+            cuteness=payload.cuteness,
             banner_text=payload.banner_text,
             subscribe_enabled=payload.subscribe_enabled,
             subscribe_text=payload.subscribe_text,
