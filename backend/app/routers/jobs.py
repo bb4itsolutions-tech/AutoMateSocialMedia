@@ -200,12 +200,14 @@ async def suggest_job_hook(
         )
 
     meta = job.job_metadata
+    is_yt_url = "youtube.com" in (job.instagram_url or "").lower() or "youtu.be" in (job.instagram_url or "").lower()
     result = await generate_metadata(
         ig_caption=(meta.ig_caption if meta else "") or "",
         ig_username=(meta.ig_username if meta else "") or "",
         api_key=settings.GEMINI_API_KEY,
         video_path=job.video_path,
         learning_context=build_learning_context(session),
+        narration_language=None if is_yt_url else "english",
     )
     return {"hook_text": result.get("ai_hook_text", result.get("ai_title", ""))}
 
@@ -345,7 +347,13 @@ class NarrateRequest(BaseModel):
     music_mood: str | None = None
     music_bpm: int | None = None
     thumbnail_timestamp: float | None = None
-    duck_original_audio: float = 0.12
+    duck_original_audio: float = 0.25
+    rate: int = 5
+    pitch: int = 2
+    volume_db: float = 3.0
+    cuteness: int = 20
+    allow_edge_fallback: bool = False
+    use_whisper_sync: bool = True
     custom_beats: list[NarrateBeat] | None = None
 
 
@@ -373,6 +381,7 @@ async def generate_job_narrator_script(
             caption_script=payload.caption_script,
             tone=payload.tone,
             learning_context=build_learning_context(session),
+            allow_short_draft=True,
         )
     except ScriptTooShortError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -454,6 +463,12 @@ async def narrate_job_video(
         thumbnail_timestamp=thumb_ts,
         prepend_hook_cover=True,
         thumbnail_output_path=str(thumb_path),
+        rate=payload.rate,
+        pitch=payload.pitch,
+        volume_db=payload.volume_db,
+        cuteness=payload.cuteness,
+        allow_edge_fallback=payload.allow_edge_fallback,
+        use_whisper_sync=payload.use_whisper_sync,
         )
     except ScriptTooShortError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

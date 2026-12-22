@@ -32,7 +32,20 @@ from app.services.lab_studio import (
     sync_daily_playbook_into_lab,
     update_lab_rules,
 )
-from app.services.narrator import NarratorLanguage
+from app.services.narrator import CaptionScriptMode, NarratorLanguage, NarratorTone, VoiceProfile
+from app.services.evaluator.runner import (
+    RUNS_DIR,
+    compare_eval_runs,
+    estimate_eval_calls,
+    get_eval_config,
+    get_live_promoted_config,
+    list_eval_runs,
+    list_test_videos,
+    promote_eval_run,
+    rate_eval_run,
+    rollback_eval_config,
+    run_eval_suite,
+)
 
 router = APIRouter(prefix="/api/lab", tags=["lab"])
 
@@ -81,6 +94,8 @@ class YouTubeScriptRequest(BaseModel):
     duration_sec: int = 35
     current_script: str = ""
     edit_instruction: str = ""
+    beats: Optional[list[dict[str, Any]]] = None
+    tone: str = "storytelling"
 
 
 class LabVoiceRequest(BaseModel):
@@ -95,6 +110,7 @@ class LabVoiceRequest(BaseModel):
     target_duration_sec: float = 0.0
     auto_fit_to_video: bool = False
     beats: Optional[list[dict[str, Any]]] = None
+    use_whisper_sync: bool = True
 
 
 class YouTubeDownloadVideoRequest(BaseModel):
@@ -106,6 +122,8 @@ class YouTubeScriptFromVideoRequest(BaseModel):
     language: str = "english"
     duration_sec: int = 35
     instruction: str = ""
+    tone: str = "storytelling"
+    use_keyframes: bool = True
 
 
 class YouTubePackageRequest(BaseModel):
@@ -122,6 +140,8 @@ class YouTubeRenderRequest(BaseModel):
     voice: str = "en-US-AndrewNeural"
     rate: int = 0
     pitch: int = 0
+    volume_db: float = 0.0
+    cuteness: int = 0
     banner_text: str = ""
     subscribe_enabled: bool = True
     subscribe_text: str = "Subscribe"
@@ -245,6 +265,8 @@ async def lab_youtube_script(payload: YouTubeScriptRequest) -> dict[str, Any]:
             duration_sec=payload.duration_sec,
             current_script=payload.current_script,
             edit_instruction=payload.edit_instruction,
+            beats=payload.beats,
+            tone=payload.tone,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -265,6 +287,7 @@ async def lab_voice_generate(payload: LabVoiceRequest) -> dict[str, Any]:
             target_duration_sec=payload.target_duration_sec,
             auto_fit_to_video=payload.auto_fit_to_video,
             beats=payload.beats,
+            use_whisper_sync=payload.use_whisper_sync,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -311,6 +334,8 @@ async def lab_youtube_script_from_video(payload: YouTubeScriptFromVideoRequest) 
             language=payload.language,
             duration_sec=payload.duration_sec,
             instruction=payload.instruction,
+            tone=payload.tone,
+            use_keyframes=payload.use_keyframes,
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -341,6 +366,8 @@ async def lab_youtube_render(payload: YouTubeRenderRequest) -> dict[str, Any]:
             voice=payload.voice,
             rate=payload.rate,
             pitch=payload.pitch,
+            volume_db=payload.volume_db,
+            cuteness=payload.cuteness,
             banner_text=payload.banner_text,
             subscribe_enabled=payload.subscribe_enabled,
             subscribe_text=payload.subscribe_text,
@@ -350,3 +377,109 @@ async def lab_youtube_render(payload: YouTubeRenderRequest) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Lab Self-Improvement Evaluator Endpoints (/api/lab/eval/*)
+# ---------------------------------------------------------------------------
+
+
+class EvalRunRequest(BaseModel):
+    video_names: Optional[list[str]] = None
+    run_name: Optional[str] = None
+    language: NarratorLanguage = "telugu"
+    caption_script: CaptionScriptMode = "native"
+    tone: NarratorTone = "satire"
+    voice_profile: VoiceProfile = "cute_female"
+    use_cached_beats: bool = True
+    run_judge: bool = False
+    config_override: Optional[dict[str, Any]] = None
+
+
+class EvalRateRequest(BaseModel):
+    run_id: str
+    rating: int
+    note: str = ""
+
+
+class EvalPromoteRequest(BaseModel):
+    run_id: str
+
+
+@router.get("/eval/videos")
+def lab_eval_videos(use_cached_beats: bool = True, run_judge: bool = False) -> dict[str, Any]:
+    videos = list_test_videos()
+    return {
+        "videos": videos,
+        "config": get_eval_config(),
+        "live_promoted": get_live_promoted_config(),
+        "estimate": estimate_eval_calls(use_cached_beats=use_cached_beats, run_judge=run_judge),
+    }
+
+
+@router.post("/eval/run")
+async def lab_eval_run(payload: EvalRunRequest) -> dict[str, Any]:
+    try:
+        return await run_eval_suite(
+            video_names=payload.video_names,
+            run_name=payload.run_name,
+            language=payload.language,
+            caption_script=payload.caption_script,
+            tone=payload.tone,
+            voice_profile=payload.voice_profile,
+            use_cached_beats=payload.use_cached_beats,
+            run_judge=payload.run_judge,
+            config_override=payload.config_override,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/eval/runs")
+def lab_eval_runs() -> list[dict[str, Any]]:
+    return list_eval_runs()
+
+
+@router.get("/eval/compare")
+def lab_eval_compare(a: str, b: str) -> dict[str, Any]:
+    try:
+        return compare_eval_runs(a, b)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/eval/rate")
+def lab_eval_rate(payload: EvalRateRequest) -> dict[str, Any]:
+    try:
+        return rate_eval_run(payload.run_id, payload.rating, payload.note)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/eval/promote")
+def lab_eval_promote(payload: EvalPromoteRequest) -> dict[str, Any]:
+    try:
+        return promote_eval_run(payload.run_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/eval/rollback")
+def lab_eval_rollback() -> dict[str, Any]:
+    try:
+        return rollback_eval_config()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/eval/video/{run_id}/{filename}")
+def lab_eval_stream_video(run_id: str, filename: str) -> FileResponse:
+    base = RUNS_DIR.resolve()
+    target = (RUNS_DIR / run_id / filename).resolve()
+    if base not in target.parents or not target.is_file():
+        raise HTTPException(status_code=404, detail="Eval video not found")
+    return FileResponse(path=str(target), media_type="video/mp4", filename=target.name)

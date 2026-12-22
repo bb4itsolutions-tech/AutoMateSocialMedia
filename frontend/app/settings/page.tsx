@@ -46,10 +46,10 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="glass-card rounded-3xl p-6">
-        <h1 className="text-2xl font-bold text-white">Settings, Channels &amp; Providers</h1>
-        <p className="text-sm text-slate-400">Connect both YouTube OAuth channels, manage Gemini multi-key rotation, AI providers, and downloaders.</p>
+    <div className="w-full space-y-4">
+      <div className="glass-card rounded-2xl p-4">
+        <h1 className="text-xl font-bold text-white">Settings, Channels &amp; Providers</h1>
+        <p className="text-xs text-slate-400">Connect both YouTube OAuth channels, manage Gemini multi-key rotation, AI providers, and downloaders.</p>
       </div>
 
       {/* YouTube Channel Connections */}
@@ -58,7 +58,7 @@ export default function SettingsPage() {
           { key: "ig", label: "Channel 1 (Instagram Reels)", status: ytIg },
           { key: "youtube_2d", label: "Channel 2 (YouTube 2D Studio)", status: yt2d },
         ].map((ch) => (
-          <div key={ch.key} className="glass-card rounded-3xl p-5 space-y-3">
+          <div key={ch.key} className="glass-card rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="text-sm font-semibold text-white flex items-center gap-2">
                 <Youtube className="h-4 w-4 text-red-400" /> {ch.label}
@@ -96,9 +96,9 @@ export default function SettingsPage() {
         ))}
       </div>
 
-      <form onSubmit={handleSave} className="space-y-5">
+      <form onSubmit={handleSave} className="space-y-4">
         {/* Gemini Multi-Key Pool */}
-        <div className="glass-card rounded-3xl p-6 space-y-4">
+        <div className="glass-card rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-white">Gemini AI &amp; Multi-Key Pool</h2>
             <label className="inline-flex items-center gap-2 text-xs text-slate-300">
@@ -149,7 +149,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Fallback AI Providers & Downloaders */}
-        <div className="glass-card rounded-3xl p-6 space-y-4">
+        <div className="glass-card rounded-2xl p-4 space-y-3">
           <h2 className="text-base font-semibold text-white">AI Providers, Downloaders &amp; OAuth Credentials</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <label className="block space-y-1.5">

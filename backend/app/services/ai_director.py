@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 VibeType = Literal["auto", "ai_girl", "cinematic", "hype", "retro", "minimal"]
 
-_GEMINI_MODELS = ("gemini-3-flash-preview", "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+_GEMINI_MODELS = ("gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 
 _VALID_EFFECTS = {
     "zoom_in",
@@ -39,6 +39,7 @@ _VALID_EFFECTS = {
     "bloom",
     "crt",
     "doodle",
+    "text_behind",
 }
 
 _VALID_GRADES = {"teal_orange", "moody_film", "vibrant_pop", "warm_golden", "none"}
@@ -122,6 +123,9 @@ def _fallback_edl(
     }
 
     first_line = (ig_caption or "").strip().splitlines()[0] if ig_caption else ""
+    first_line = re.sub(r"#\S+", "", first_line).strip()
+    if not first_line or re.search(r"[\u0900-\u0D7F]", first_line):
+        first_line = ""
     hook_text = (first_line[:40] if first_line else "Watch till the end").strip()
 
     d = max(duration, 3.0)
@@ -132,7 +136,7 @@ def _fallback_edl(
             {"start": 0.0, "end": min(1.8, d), "effect": "rgb_split", "intensity": 0.65},
             {"start": 0.0, "end": min(2.5, d), "effect": "zoom_in", "intensity": 0.45},
             {"start": min(2.2, d * 0.3), "end": min(4.5, d * 0.65), "effect": "dither", "intensity": 0.6},
-            {"start": min(3.0, d * 0.4), "end": min(6.5, d * 0.85), "effect": "scribble_outline", "intensity": 0.75, "color": "#FFFFFF"},
+            {"start": min(3.0, d * 0.4), "end": min(5.5, d * 0.80), "effect": "bloom", "intensity": 0.35},
         ])
     elif effective_vibe == "hype":
         segments.extend([
@@ -173,7 +177,13 @@ def _fallback_edl(
     }
 
 
-def _sanitize_edl(raw: dict[str, Any], duration: float, fallback: dict[str, Any]) -> dict[str, Any]:
+def _sanitize_edl(raw: Any, duration: float, fallback: dict[str, Any]) -> dict[str, Any]:
+    if isinstance(raw, list):
+        raw = raw[0] if (raw and isinstance(raw[0], dict) and "segments" in raw[0]) else {
+            "segments": [x for x in raw if isinstance(x, dict)]
+        }
+    if not isinstance(raw, dict):
+        raw = {}
     vibe = str(raw.get("vibe", fallback["vibe"])).lower()
     if vibe not in {"ai_girl", "cinematic", "hype", "retro", "minimal"}:
         vibe = fallback["vibe"]
@@ -183,6 +193,8 @@ def _sanitize_edl(raw: dict[str, Any], duration: float, fallback: dict[str, Any]
         grade = fallback["color_grade"]
 
     hook_text = humanize_text(str(raw.get("hook_text", fallback["hook_text"])).strip())[:60] or fallback["hook_text"]
+    if re.search(r"[\u0900-\u0D7F]", hook_text):
+        hook_text = fallback["hook_text"]
 
     try:
         thumb_ts = float(raw.get("thumbnail_timestamp", fallback["thumbnail_timestamp"]))
@@ -202,17 +214,28 @@ def _sanitize_edl(raw: dict[str, Any], duration: float, fallback: dict[str, Any]
             end = min(duration, float(seg.get("end", duration)))
         except (TypeError, ValueError):
             continue
-        if end <= start + 0.15:
+        if effect == "scribble_outline":
+            # Keep outline minimal (0.55s accent pop instead of running across the whole video)
+            end = min(end, start + 0.55)
+        if end <= start + 0.08:
             continue
+
+        inten = max(0.2, min(1.0, float(seg.get("intensity", 0.75))))
+        if effect == "scribble_outline":
+            inten = min(0.50, inten)
 
         entry: dict[str, Any] = {
             "start": round(start, 2),
             "end": round(end, 2),
             "effect": effect,
-            "intensity": max(0.2, min(1.0, float(seg.get("intensity", 0.75)))),
+            "intensity": inten,
         }
         if seg.get("color"):
             entry["color"] = str(seg["color"])
+        if effect == "text_behind":
+            raw_txt = re.sub(r"[^A-Za-z0-9\s]", "", str(seg.get("text") or "")).strip().upper()
+            words = [w for w in raw_txt.split() if w]
+            entry["text"] = " ".join(words[:2])[:14] or "VIBE"
         if effect == "doodle":
             d_type = str(seg.get("doodle_type", "sparkles")).lower()
             entry["doodle_type"] = d_type if d_type in _VALID_DOODLES else "sparkles"
@@ -274,13 +297,70 @@ def _critic_refine_edl(
                     "intensity": 0.55,
                 })
 
-    # 3. Clean generic/episode hook text
+    # 3. Clean generic/episode hook text (never force giant text_behind or scribble_outline clutter)
     hook = str(edl.get("hook_text") or "").strip()
     if not hook or re.match(r"^(?:part|ep|episode)\s*\d+$", hook, re.IGNORECASE):
-        edl["hook_text"] = "Wait till the end"
+        edl["hook_text"] = "Effortless grace"
 
     segs.sort(key=lambda s: float(s.get("start", 0.0)))
     edl["segments"] = segs
+    return edl
+
+
+def _apply_ig_signature_plan(
+    edl: dict[str, Any],
+    ig_analysis: Optional[dict[str, Any]],
+    ig_edit_style: Optional[str],
+    ig_caption: str,
+    gemini_choice: Optional[str] = None,
+    gemini_badge_text: Optional[str] = None,
+    video_path: str = "",
+    gemini_depth_words: Optional[list[dict[str, Any]]] = None,
+    gemini_video_style: Optional[str] = None,
+    gemini_reason: Optional[str] = None,
+    ignore_history: bool = False,
+) -> dict[str, Any]:
+    """Attach video-and-vibe matched IG signature technique and keep layers clean."""
+    if not ig_edit_style or not ig_analysis:
+        return edl
+    from app.services.ig_techniques import select_ig_technique
+
+    plan = select_ig_technique(
+        analysis=ig_analysis,
+        preferred_style=ig_edit_style,
+        hook_text=str(edl.get("hook_text") or ""),
+        ig_caption=ig_caption,
+        gemini_choice=gemini_choice,
+        gemini_badge_text=gemini_badge_text,
+        video_path=video_path,
+        gemini_depth_words=gemini_depth_words,
+        gemini_video_style=gemini_video_style,
+        gemini_reason=gemini_reason,
+        ignore_history=ignore_history,
+    )
+    edl["ig_technique"] = plan["technique"]
+    edl["ig_technique_reason"] = plan["reason"]
+    edl["ig_palette"] = plan.get("palette")
+    edl["ig_badge_text"] = plan.get("badge_text", "")
+    edl["freeze_inserts"] = plan.get("freeze_inserts") or []
+    edl["depth_lyrics"] = plan.get("depth_lyrics")
+    edl["suppress_hook_banner"] = bool(plan.get("suppress_hook_banner", False))
+    edl["adds_duration_sec"] = float(plan.get("adds_duration_sec") or 0.0)
+    edl["ig_analysis"] = {
+        "primary_framing": ig_analysis.get("primary_framing"),
+        "has_clean_solo": ig_analysis.get("has_clean_solo"),
+        "fits_depth_tunnel": ig_analysis.get("fits_depth_tunnel"),
+        "is_split_screen": ig_analysis.get("is_split_screen"),
+        "shot_count": ig_analysis.get("shot_count"),
+        "motion_pace": ig_analysis.get("motion_pace"),
+        "best_freeze": ig_analysis.get("best_freeze"),
+        "depth_profile": ig_analysis.get("depth_profile"),
+    }
+    # Always strip legacy giant text_behind / scribble_outline clutter from IG auto-edits
+    edl["segments"] = [
+        s for s in (edl.get("segments") or [])
+        if s.get("effect") not in {"scribble_outline", "text_behind"}
+    ]
     return edl
 
 
@@ -291,10 +371,24 @@ async def generate_edit_plan(
     api_key: Optional[str] = None,
     enabled_effects: Optional[list[str]] = None,
     learning_context: str = "",
+    ig_edit_style: Optional[str] = None,
+    is_preview: bool = False,
 ) -> dict[str, Any]:
-    """Use Gemini multimodal + audio-beat peaks + critic pass to direct a clean Edit Decision List."""
+    """Use Gemini multimodal + CV video analysis + audio-beat peaks + critic pass to direct a clean EDL."""
     duration = _probe_duration(video_path)
     peaks = await asyncio.to_thread(_detect_audio_peaks, video_path, duration)
+
+    ig_analysis: Optional[dict[str, Any]] = None
+    if ig_edit_style:
+        try:
+            from app.services.ig_techniques import analyze_ig_video, get_recent_ig_techniques
+
+            recent = get_recent_ig_techniques(limit=6)
+            recent_palettes = [str(r.get("palette")) for r in recent if r.get("palette")]
+            ig_analysis = await asyncio.to_thread(analyze_ig_video, video_path, peaks, recent_palettes)
+        except Exception as exc:
+            logger.warning("IG CV video analysis failed (falling back cleanly): %s", exc)
+            ig_analysis = None
 
     if enabled_effects is not None:
         allowed_list = sorted(set(enabled_effects) & _VALID_EFFECTS)
@@ -311,6 +405,14 @@ async def generate_edit_plan(
         peaks,
         allowed_list,
     )
+    fallback = _apply_ig_signature_plan(
+        fallback,
+        ig_analysis,
+        ig_edit_style,
+        ig_caption,
+        video_path=video_path,
+        ignore_history=is_preview,
+    )
 
     if not get_gemini_keys(api_key):
         logger.info("Gemini API disabled or no keys configured; using clean fallback EDL")
@@ -325,13 +427,49 @@ async def generate_edit_plan(
         else f"Target vibe: '{vibe}'."
     )
 
-    hook_guide = format_hook_prompt_guide()
+    # For aesthetic IG Reels, avoid forcing business/talking-head clickbait formulas ("If you X, watch this")
+    hook_guide = (
+        "Keep hook_text natural, short (3-5 words), and aesthetic — directly describing the scene/mood "
+        "(e.g. 'Golden hour stroll', 'Royal saree elegance', 'Sunset ocean run'). "
+        "NEVER use generic clickbait like 'If you lack motivation, watch this' or 'Nobody tells you'."
+        if ig_edit_style
+        else format_hook_prompt_guide()
+    )
     memory_block = f"\n{learning_context}\n" if learning_context.strip() else ""
     beat_hint = (
         f"Detected audio rhythm timestamps (optional subtle emphasis points): {peaks}\n"
         if peaks
         else ""
     )
+    ig_tech_hint = ""
+    if ig_edit_style and ig_analysis:
+        bf = ig_analysis.get("best_freeze")
+        dp = ig_analysis.get("depth_profile") or {}
+        ig_tech_hint = (
+            f"CV Video Analysis: framing={ig_analysis.get('primary_framing')}, "
+            f"has_clean_solo={ig_analysis.get('has_clean_solo')}, "
+            f"fits_depth_tunnel={ig_analysis.get('fits_depth_tunnel')} "
+            f"(open_sky={dp.get('upper_open', 0):.0%}, clutter={dp.get('upper_edge', 0):.3f}), "
+            f"shots={ig_analysis.get('shot_count')}, motion={ig_analysis.get('motion_pace')}"
+            + (f", sharpest_solo_pose={bf['ts']}s" if bf else "")
+            + "\n"
+            "FIRST classify this video's true visual & audio style, then choose the ONE editing style that genuinely matches THIS video's vibe:\n"
+            '- "video_style": one of ["fashion_pose", "scenic_moody", "portrait_closeup", "high_energy_action", "candid_lifestyle"]\n'
+            '- "ig_technique": pick strictly based on THIS video and its vibe:\n'
+            '    * "scrapbook_freeze" -> ONLY for stylish fashion/outfit showcases, saree/dress twirls, or deliberate solo lookbook poses (requires has_clean_solo=True). Do NOT pick for scenic travel, emotional horizon clips, workouts, or closeups.\n'
+            '    * "depth_lyrics_tunnel" -> ONLY for calm, moody, poetic, scenic, beach, road, sunset, or open-horizon clips where floating 3D glowing words enhance the emotion (requires fits_depth_tunnel=True). Do NOT pick for upbeat fashion lookbooks, cluttered rooms, or workouts.\n'
+            '    * "clean_cinematic" -> for closeups, portraits, gym/high-energy action, candid/group moments, cluttered rooms, or any clip that looks best clean without heavy graphic overlays.\n'
+            '- "technique_reason": 1 short plain-English sentence explaining WHY this video\'s scene & vibe fits that edit.\n'
+            '- "badge_text": short 2-word uppercase English aesthetic label (only used if scrapbook_freeze, e.g. "GOLDEN HOUR", "SAREE VIBE", under 18 chars).\n'
+        )
+        if ig_analysis.get("fits_depth_tunnel"):
+            ig_tech_hint += (
+                '- Because this clip has clean open sky/horizon space, also include "depth_words": '
+                'an array of 6 to 10 objects {"word": "<single lowercase word>", "at": <float seconds>} '
+                'extracted from the ACTUAL sung/spoken lyrics in the audio (English or clean Romanized Hindi/Telugu) '
+                'with timestamps matching when each word is heard — OR, if the audio is purely instrumental with no clear lyrics, '
+                'a calm 7-word lowercase poetic English phrase matching the scene spaced evenly across the video.\n'
+            )
 
     prompt = (
         "You are an expert vertical video editor for clean, crystal-clear YouTube Shorts & Instagram Reels. "
@@ -340,6 +478,7 @@ async def generate_edit_plan(
         f"{memory_block}\n"
         f"{vibe_hint}\n"
         f"{beat_hint}"
+        f"{ig_tech_hint}"
         f"Instagram caption context: {ig_caption or '(none)'}\n"
         f"Allowed effects (use ONLY effects from this list): {', '.join(allowed_list)}\n\n"
         "Quality rules (CRITICAL):\n"
@@ -349,7 +488,8 @@ async def generate_edit_plan(
         "Return ONLY valid JSON with:\n"
         '- "vibe": one of ["ai_girl", "cinematic", "hype", "retro", "minimal"]\n'
         '- "color_grade": one of ["warm_golden", "teal_orange", "moody_film", "vibrant_pop", "none"]\n'
-        '- "hook_text": engaging 3-6 word hook (under 36 chars) for metadata/thumbnail — NEVER copy "Part 1/2/3/4"\n'
+        '- "hook_text": engaging 3-6 word hook STRICTLY in English (under 36 chars, NO Telugu/Hindi script, NEVER copy "Part 1/2/3/4")\n'
+        '- "badge_text": short 2-word uppercase English aesthetic label for the video scene/outfit (e.g. "SAREE VIBE", "GOLDEN HOUR")\n'
         f'- "thumbnail_timestamp": float in seconds (0.3 to {max(0.5, duration - 0.3):.2f}) for the sharpest expressive frame\n'
         '- "segments": array of 2 to 5 smooth timed effects:\n'
         '  each segment: {"start": float, "end": float, "effect": string, "intensity": 0.25..0.8}\n'
@@ -381,7 +521,25 @@ async def generate_edit_plan(
                 edl = _sanitize_edl(parsed, duration, fallback)
                 allowed = set(allowed_list)
                 edl["segments"] = [s for s in edl["segments"] if s["effect"] in allowed]
-                return _critic_refine_edl(edl, duration, peaks, allowed_list)
+                edl = _critic_refine_edl(edl, duration, peaks, allowed_list)
+                gemini_badge = parsed.get("badge_text") if isinstance(parsed, dict) else None
+                gemini_tech = parsed.get("ig_technique") if isinstance(parsed, dict) else None
+                gemini_dw = parsed.get("depth_words") if isinstance(parsed, dict) else None
+                gemini_vstyle = parsed.get("video_style") if isinstance(parsed, dict) else None
+                gemini_treason = parsed.get("technique_reason") if isinstance(parsed, dict) else None
+                return _apply_ig_signature_plan(
+                    edl,
+                    ig_analysis,
+                    ig_edit_style,
+                    ig_caption,
+                    gemini_choice=str(gemini_tech) if gemini_tech else None,
+                    gemini_badge_text=str(gemini_badge) if gemini_badge else None,
+                    video_path=video_path,
+                    gemini_depth_words=gemini_dw if isinstance(gemini_dw, list) else None,
+                    gemini_video_style=str(gemini_vstyle) if gemini_vstyle else None,
+                    gemini_reason=str(gemini_treason) if gemini_treason else None,
+                    ignore_history=is_preview,
+                )
             except Exception as exc:
                 last_exc = exc
                 logger.warning("AI Director %s failed: %s", model_name, exc)

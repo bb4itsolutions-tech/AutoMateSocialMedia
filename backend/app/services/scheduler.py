@@ -1,8 +1,12 @@
 """Automated Instagram-to-YouTube Scheduler & Auto-Pilot Engine:
-- Auto-queues unuploaded local library videos into 5/day future YouTube publishAt slots.
+- Auto-queues unuploaded local library videos into 5/day future YouTube publishAt slots
+  between 5:00 AM and 9:00 PM local time.
+- Plans Next-Day by default (`schedule_for_tomorrow=True`): today's uploads populate
+  tomorrow's full morning-to-night schedule on YouTube so opening the laptop late
+  (e.g. 11 AM–12 PM or evening) never misses morning slots or wastes daily quota.
 - Runs full AI editing (AI Director FX + Pro Captions + Subscribe CTA + AI Thumbnail + Metadata)
   in a temporary workspace before uploading, keeping data/library/ originals untouched.
-- Enforces a 5 uploads/day YouTube API quota guard while laptop is on; YouTube's servers
+- Enforces a daily YouTube API quota guard while laptop is on; YouTube's servers
   publish the videos automatically at their scheduled times even if laptop is shut down.
 """
 
@@ -60,11 +64,11 @@ _current_activity: dict[str, Any] = {
     "filename": None,
 }
 
-# Peak YouTube viewer hours (8 AM - 9 PM IST): morning, 12-3 PM peak, 5:30 PM, 8 PM peak
-DEFAULT_TIME_SLOTS = ["08:30", "12:00", "14:30", "17:30", "20:00"]
+# 5 evenly spaced peak YouTube Shorts hours inside the 5:00 AM - 9:00 PM window
+DEFAULT_TIME_SLOTS = ["06:00", "09:30", "13:00", "17:00", "20:30"]
 _OVERFLOW_TIME_SLOTS = (
-    "07:15", "09:45", "10:45", "11:30", "13:15",
-    "15:45", "16:30", "18:45", "20:45", "21:30", "22:15", "23:00",
+    "05:15", "07:45", "11:15", "14:45", "15:45",
+    "18:30", "19:30", "21:00",
 )
 MAX_UPLOADS_PER_DAY = 20
 
@@ -151,7 +155,57 @@ def _load_queue() -> list[dict[str, Any]]:
 
 
 def _save_queue(items: list[dict[str, Any]]) -> None:
-    _schedule_file().write_text(json.dumps(items, indent=2), encoding="utf-8")
+    sf = _schedule_file()
+    payload = json.dumps(items, indent=2)
+    tmp = sf.with_suffix(".json.tmp")
+    try:
+        tmp.write_text(payload, encoding="utf-8")
+        os.replace(tmp, sf)
+    except Exception:
+        sf.write_text(payload, encoding="utf-8")
+
+
+def _update_queue_item(sched_id: str, updates: dict[str, Any]) -> bool:
+    """Reload latest queue from disk, update a single schedule entry, and save cleanly."""
+    queue = _load_queue()
+    for q in queue:
+        if q.get("id") == sched_id:
+            q.update(updates)
+            _save_queue(queue)
+            return True
+    return False
+
+
+def _remove_queue_item(sched_id: str) -> bool:
+    """Reload latest queue from disk, remove a single schedule entry, and save cleanly."""
+    queue = _load_queue()
+    kept = [q for q in queue if q.get("id") != sched_id]
+    if len(kept) == len(queue):
+        return False
+    _save_queue(kept)
+    return True
+
+
+def _clean_time_slots(raw_slots: Any) -> list[str]:
+    """Return validated HH:MM time slots (fallback to DEFAULT_TIME_SLOTS)."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    if isinstance(raw_slots, list):
+        for s in raw_slots:
+            txt = str(s or "").strip()
+            if ":" not in txt:
+                continue
+            try:
+                hh_str, mm_str = txt.split(":", 1)
+                hh, mm = int(hh_str), int(mm_str)
+                if 0 <= hh <= 23 and 0 <= mm <= 59:
+                    norm = f"{hh:02d}:{mm:02d}"
+                    if norm not in seen:
+                        cleaned.append(norm)
+                        seen.add(norm)
+            except ValueError:
+                continue
+    return cleaned or list(DEFAULT_TIME_SLOTS)
 
 
 def get_scheduler_config() -> dict[str, Any]:
@@ -163,19 +217,21 @@ def get_scheduler_config() -> dict[str, Any]:
         "ig_per_day": 5,
         "yt_per_day": 5,
         "yt_api_daily_units": 10000,
-        "preupload_extra_on_quota": True,
+        "schedule_for_tomorrow": True,
+        "preupload_extra_on_quota": False,
         "time_slots": list(DEFAULT_TIME_SLOTS),
         "vibe": "auto",
         "caption_mode": "romanized",
         "caption_style": "auto",
         "enable_ai_fx": True,
-        "enable_captions": True,
+        "enable_captions": False,
         "subscribe_cta": True,
         "subscribe_text": "Subscribe for more",
         "enable_safety_filter": True,
         "safety_strictness": "balanced",
         "ig_target_channel": "ig",
         "ig_mirror_flip": False,
+        "ig_edit_style": "auto",
         "yt_target_channel": "youtube_2d",
         "yt_language": "telugu",
         "yt_caption_script": "native",
@@ -204,7 +260,9 @@ def get_scheduler_config() -> dict[str, Any]:
         default["yt_api_daily_units"] = max(1600, min(200000, int(default.get("yt_api_daily_units", 10000))))
     except (TypeError, ValueError):
         default["yt_api_daily_units"] = 10000
-    default["preupload_extra_on_quota"] = bool(default.get("preupload_extra_on_quota", True))
+    default["schedule_for_tomorrow"] = bool(default.get("schedule_for_tomorrow", True))
+    default["preupload_extra_on_quota"] = bool(default.get("preupload_extra_on_quota", False))
+    default["time_slots"] = _clean_time_slots(default.get("time_slots"))
     return default
 
 
@@ -227,7 +285,15 @@ def update_scheduler_config(updates: dict[str, Any]) -> dict[str, Any]:
         cfg["per_day"] = max(cfg["ig_per_day"], cfg["yt_per_day"])
     else:
         cfg["per_day"] = _clamp_per_day(cfg["per_day"])
+    cfg["schedule_for_tomorrow"] = bool(cfg.get("schedule_for_tomorrow", True))
+    cfg["preupload_extra_on_quota"] = bool(cfg.get("preupload_extra_on_quota", False))
+    cfg["time_slots"] = _clean_time_slots(cfg.get("time_slots"))
     _config_file().write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    if any(
+        k in updates and updates[k] is not None
+        for k in ("per_day", "ig_per_day", "yt_per_day", "time_slots", "schedule_for_tomorrow")
+    ):
+        recalculate_pending_schedule_slots()
     return cfg
 
 
@@ -286,29 +352,71 @@ def cancel_scheduled_item(sched_id: str) -> bool:
 
 
 def prune_missing_local_items() -> int:
-    """Remove non-uploaded schedule entries whose local video file or metadata was deleted from disk."""
+    """Remove stale/duplicate non-uploaded schedule entries (missing files, already-uploaded,
+    stale blocked entries already approved, or duplicate waiting copies for the same video).
+    """
     queue = _load_queue()
     if not queue:
         return 0
     active_sched_id = _current_activity.get("item_id") if _scheduler_lock.locked() else None
+    uploaded_lib_ids = {
+        str(q["library_item_id"])
+        for q in queue
+        if q.get("status") == "uploaded_scheduled" and q.get("library_item_id")
+    }
+    seen_waiting_lib_ids: set[str] = set()
+    seen_blocked_lib_ids: set[str] = set()
     kept: list[dict[str, Any]] = []
     pruned = 0
-    for q in queue:
+
+    for q in sorted(queue, key=lambda x: (0 if x.get("status") == "uploaded_scheduled" else 1, x.get("publish_at_local", "9999"))):
         st = q.get("status")
         if st == "uploaded_scheduled" or (active_sched_id and q.get("id") == active_sched_id):
             kept.append(q)
             continue
         vp_str = q.get("video_path")
-        lib_id = q.get("library_item_id")
+        lib_id = str(q.get("library_item_id") or "")
         file_missing = not vp_str or not Path(vp_str).is_file()
-        meta_missing = bool(lib_id) and not _meta_path(str(lib_id)).is_file()
+        meta_missing = bool(lib_id) and not _meta_path(lib_id).is_file()
         if file_missing or meta_missing:
             if lib_id and file_missing:
-                delete_library_item(str(lib_id))
+                delete_library_item(lib_id)
             pruned += 1
             continue
+
+        lib_item = get_library_item(lib_id) if lib_id else None
+        if lib_id and (lib_id in uploaded_lib_ids or (lib_item and lib_item.get("uploaded_to_youtube"))):
+            pruned += 1
+            continue
+
+        if st == "blocked_review":
+            if lib_item and lib_item.get("safety_status") == "approved":
+                pruned += 1
+                continue
+            if lib_id and lib_id in seen_blocked_lib_ids:
+                pruned += 1
+                continue
+            if lib_id:
+                seen_blocked_lib_ids.add(lib_id)
+            kept.append(q)
+            continue
+
+        if st == "scheduled":
+            if lib_item and lib_item.get("safety_status") == "blocked":
+                pruned += 1
+                continue
+            if lib_id and lib_id in seen_waiting_lib_ids:
+                pruned += 1
+                continue
+            if lib_id:
+                seen_waiting_lib_ids.add(lib_id)
+            kept.append(q)
+            continue
+
         kept.append(q)
+
     if pruned:
+        kept.sort(key=lambda x: x.get("publish_at_local", "9999"))
         _save_queue(kept)
     return pruned
 
@@ -386,7 +494,9 @@ def retry_scheduled_item(sched_id: str) -> bool:
         if q.get("id") == sched_id and q.get("status") == "failed":
             q["status"] = "scheduled"
             q["error"] = None
+            plat = q.get("platform")
             _save_queue(queue)
+            recalculate_pending_schedule_slots(plat)
             return True
     return False
 
@@ -499,6 +609,7 @@ async def reschedule_scheduled_item(sched_id: str, new_publish_at_local: str) ->
     target["publish_at_utc"] = new_utc_str
     if target.get("status") == "scheduled":
         target["manual_order"] = True
+        target["pinned_slot"] = True
     queue.sort(key=lambda q: q.get("publish_at_local", "9999"))
     _save_queue(queue)
     return target
@@ -511,6 +622,8 @@ def reorder_waiting_by_part(platform: str = "youtube") -> int:
     for q in queue:
         if q.get("status") == "scheduled" and (q.get("platform") or "instagram") == platform:
             if q.pop("manual_order", None) is not None:
+                changed = True
+            if q.pop("pinned_slot", None) is not None:
                 changed = True
     if changed:
         _save_queue(queue)
@@ -575,6 +688,23 @@ def _uploads_today_count(queue: list[dict[str, Any]], platform_filter: Optional[
     return count
 
 
+def _scheduled_on_youtube_for_date(
+    queue: list[dict[str, Any]],
+    local_date_str: str,
+    platform_filter: Optional[str] = None,
+) -> int:
+    """Count videos already uploaded to YouTube (`uploaded_scheduled`) to publish on `local_date_str`."""
+    count = 0
+    for q in queue:
+        if q.get("status") != "uploaded_scheduled":
+            continue
+        if platform_filter and (q.get("platform") or "instagram") != platform_filter:
+            continue
+        if (q.get("publish_at_local") or "").startswith(local_date_str):
+            count += 1
+    return count
+
+
 def get_scheduler_status() -> dict[str, Any]:
     cfg = get_scheduler_config()
     queue = _load_queue()
@@ -587,6 +717,11 @@ def get_scheduler_status() -> dict[str, Any]:
     failed = [q for q in queue if q.get("status") == "failed"]
     unuploaded_lib = len(list_library_items(only_unuploaded=True))
 
+    local_tz = datetime.now().astimezone().tzinfo or timezone.utc
+    now_local = datetime.now(local_tz)
+    today_str = now_local.strftime("%Y-%m-%d")
+    tomorrow_str = (now_local + timedelta(days=1)).strftime("%Y-%m-%d")
+
     api_limit = int(cfg.get("yt_api_daily_units", 10000))
     ig_units_used = _get_api_units_used(queue, "instagram")
     yt_units_used = _get_api_units_used(queue, "youtube")
@@ -596,9 +731,15 @@ def get_scheduler_status() -> dict[str, Any]:
     return {
         "config": cfg,
         "youtube_connected": creds_ok,
+        "today_date": today_str,
+        "tomorrow_date": tomorrow_str,
         "uploads_today": _uploads_today_count(queue),
         "ig_uploads_today": _uploads_today_count(queue, platform_filter="instagram"),
         "yt_uploads_today": _uploads_today_count(queue, platform_filter="youtube"),
+        "ig_today_scheduled": _scheduled_on_youtube_for_date(queue, today_str, "instagram"),
+        "yt_today_scheduled": _scheduled_on_youtube_for_date(queue, today_str, "youtube"),
+        "ig_tomorrow_scheduled": _scheduled_on_youtube_for_date(queue, tomorrow_str, "instagram"),
+        "yt_tomorrow_scheduled": _scheduled_on_youtube_for_date(queue, tomorrow_str, "youtube"),
         "daily_limit": cfg["per_day"],
         "ig_daily_limit": _get_platform_daily_limit(cfg, "instagram"),
         "yt_daily_limit": _get_platform_daily_limit(cfg, "youtube"),
@@ -619,6 +760,25 @@ def get_scheduler_status() -> dict[str, Any]:
     }
 
 
+def _default_schedule_base_day(
+    cfg: dict[str, Any],
+    now_local: datetime,
+    uploads_today: int,
+    daily_limit: int,
+) -> datetime:
+    """Earliest local date eligible for assigning waiting schedule slots.
+
+    - Next-Day mode (`schedule_for_tomorrow=True`, default): always starts on Tomorrow
+      (`today + 1 day`) so opening the laptop late never misses morning slots.
+    - Same-Day mode (`schedule_for_tomorrow=False`): starts on Today until today's upload
+      limit is met, then moves to Tomorrow.
+    """
+    today_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    if bool(cfg.get("schedule_for_tomorrow", True)) or uploads_today >= daily_limit:
+        return today_start + timedelta(days=1)
+    return today_start
+
+
 def _next_available_slot(
     taken_local_slots: set[str],
     base_day: datetime,
@@ -627,25 +787,31 @@ def _next_available_slot(
     daily_limit: int,
 ) -> datetime:
     day_offset = 0
-    step_slots = [f"{m // 60:02d}:{m % 60:02d}" for m in range(6 * 60 + 30, 23 * 60 + 51, 20)]
+    valid_slots = _clean_time_slots(slots)
+    step_slots = [f"{m // 60:02d}:{m % 60:02d}" for m in range(5 * 60, 21 * 60 + 1, 20)]
     while day_offset < 180:
         day_dt = base_day + timedelta(days=day_offset)
         day_str = day_dt.strftime("%Y-%m-%d")
         used_on_day = sum(1 for s in taken_local_slots if s.startswith(day_str))
         if used_on_day < daily_limit:
-            candidate_times = list(slots)
-            if daily_limit > len(slots):
+            candidate_times = list(valid_slots)
+            if daily_limit > len(valid_slots):
                 seen = set(candidate_times)
                 for extra in (*_OVERFLOW_TIME_SLOTS, *step_slots):
                     if extra not in seen:
                         candidate_times.append(extra)
                         seen.add(extra)
+            parsed_candidates: list[datetime] = []
             for slot_str in candidate_times:
                 try:
                     hh, mm = (int(x) for x in slot_str.split(":", 1))
+                    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+                        continue
                 except ValueError:
                     continue
-                cand = day_dt.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                parsed_candidates.append(day_dt.replace(hour=hh, minute=mm, second=0, microsecond=0))
+            parsed_candidates.sort()
+            for cand in parsed_candidates:
                 cand_key = cand.strftime("%Y-%m-%d %H:%M")
                 if cand > now_local + timedelta(minutes=10) and cand_key not in taken_local_slots:
                     return cand
@@ -656,14 +822,17 @@ def _next_available_slot(
 def recalculate_pending_schedule_slots(platform_filter: Optional[str] = None) -> int:
     """Re-assign upcoming time slots for waiting 'scheduled' items in exact queue order.
 
-    - Skips Today when today's upload limit is already reached so no dead Waiting slots remain on Today.
+    - In Next-Day mode (`schedule_for_tomorrow=True`), always plans starting from Tomorrow
+      (`today + 1 day`) across the 5 AM–9 PM daily slots so opening the laptop late never
+      misses morning uploads.
     - Packs every day up to that platform's daily_limit (counting already-uploaded future slots).
+    - Preserves manually pinned future slots (`pinned_slot=True`) until they expire.
     """
     cfg = get_scheduler_config()
-    slots = [s.strip() for s in (cfg.get("time_slots") or DEFAULT_TIME_SLOTS) if s.strip()] or list(DEFAULT_TIME_SLOTS)
+    slots = _clean_time_slots(cfg.get("time_slots"))
     local_tz = datetime.now().astimezone().tzinfo or timezone.utc
     now_local = datetime.now(local_tz)
-    today_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    now_utc = datetime.now(timezone.utc)
 
     queue = _load_queue()
     kept: list[dict[str, Any]] = []
@@ -672,6 +841,15 @@ def recalculate_pending_schedule_slots(platform_filter: Optional[str] = None) ->
     for q in queue:
         plat = q.get("platform") or "instagram"
         if q.get("status") == "scheduled" and (platform_filter is None or plat == platform_filter):
+            if q.get("pinned_slot"):
+                try:
+                    pub_dt = datetime.fromisoformat(str(q.get("publish_at_utc", "")).replace("Z", "+00:00"))
+                except Exception:
+                    pub_dt = now_utc
+                if pub_dt > now_utc + timedelta(minutes=5):
+                    kept.append(q)
+                    continue
+                q.pop("pinned_slot", None)
             pending_by_plat.setdefault(plat, []).append(q)
         else:
             kept.append(q)
@@ -703,11 +881,7 @@ def recalculate_pending_schedule_slots(platform_filter: Optional[str] = None) ->
 
         daily_limit = _get_platform_daily_limit(cfg, plat)
         uploads_today = _uploads_today_count(kept, platform_filter=plat)
-        plat_base_day = (
-            today_start + timedelta(days=1)
-            if uploads_today >= daily_limit
-            else today_start
-        )
+        plat_base_day = _default_schedule_base_day(cfg, now_local, uploads_today, daily_limit)
         plat_taken = taken_by_plat.setdefault(plat, set())
         for q in ordered_items:
             target_local = _next_available_slot(plat_taken, plat_base_day, now_local, slots, daily_limit)
@@ -724,12 +898,14 @@ def recalculate_pending_schedule_slots(platform_filter: Optional[str] = None) ->
 
 
 def normalize_schedule_if_needed(platform_filter: Optional[str] = None) -> int:
-    """Self-heal waiting slots when local files are deleted, slots expire, or future days have gaps."""
+    """Self-heal waiting slots when local files/duplicates are pruned, slots expire,
+    items sit on Today in Next-Day mode, or future days have gaps."""
     pruned = prune_missing_local_items()
     cfg = get_scheduler_config()
     queue = _load_queue()
     if not queue:
         return pruned
+    slots = _clean_time_slots(cfg.get("time_slots"))
     local_tz = datetime.now().astimezone().tzinfo or timezone.utc
     now_local = datetime.now(local_tz)
     now_utc = datetime.now(timezone.utc)
@@ -740,6 +916,9 @@ def normalize_schedule_if_needed(platform_filter: Optional[str] = None) -> int:
     for plat in platforms:
         daily_limit = _get_platform_daily_limit(cfg, plat)
         uploads_today = _uploads_today_count(queue, platform_filter=plat)
+        earliest_base_day = _default_schedule_base_day(cfg, now_local, uploads_today, daily_limit)
+        earliest_base_str = earliest_base_day.strftime("%Y-%m-%d")
+
         plat_waiting = [
             q for q in queue
             if (q.get("platform") or "instagram") == plat and q.get("status") == "scheduled"
@@ -747,42 +926,57 @@ def normalize_schedule_if_needed(platform_filter: Optional[str] = None) -> int:
         if not plat_waiting:
             continue
 
-        needs_fix = False
-        # 1. Any expired slot or waiting item placed on Today when Today's upload quota is already full
-        for q in plat_waiting:
-            day_part = (q.get("publish_at_local") or "").split(" ")[0]
-            if uploads_today >= daily_limit and day_part <= today_str:
-                needs_fix = True
-                break
-            try:
-                pub_dt = datetime.fromisoformat(str(q.get("publish_at_utc", "")).replace("Z", "+00:00"))
-            except Exception:
-                pub_dt = now_utc
-            if pub_dt <= now_utc + timedelta(minutes=5):
-                needs_fix = True
-                break
+        needs_fix = pruned > 0
+        # 1. Expired slot, or unpinned waiting item placed before earliest allowed base day (e.g. Today in Next-Day mode)
+        if not needs_fix:
+            for q in plat_waiting:
+                day_part = (q.get("publish_at_local") or "").split(" ")[0]
+                if not q.get("pinned_slot") and day_part < earliest_base_str:
+                    needs_fix = True
+                    break
+                try:
+                    pub_dt = datetime.fromisoformat(str(q.get("publish_at_utc", "")).replace("Z", "+00:00"))
+                except Exception:
+                    pub_dt = now_utc
+                if pub_dt <= now_utc + timedelta(minutes=5):
+                    needs_fix = True
+                    break
 
-        # 2. Any future day (tomorrow onward) has fewer active items than daily_limit while a later day has waiting items
+        # 2. Any day from earliest_base_day up to the last waiting day has fewer active items than daily_limit
         if not needs_fix:
             active_by_day: dict[str, int] = {}
-            waiting_days: set[str] = set()
+            taken_slots: set[str] = set()
+            unpinned_waiting_days: list[str] = []
             for q in queue:
                 if (q.get("platform") or "instagram") != plat:
                     continue
                 if q.get("status") not in {"scheduled", "editing", "uploading", "uploaded_scheduled"}:
                     continue
-                d_str = (q.get("publish_at_local") or "").split(" ")[0]
-                if not d_str or d_str <= today_str:
+                pub_local = q.get("publish_at_local") or ""
+                d_str = pub_local.split(" ")[0]
+                if not d_str or d_str < earliest_base_str:
                     continue
+                taken_slots.add(pub_local)
                 active_by_day[d_str] = active_by_day.get(d_str, 0) + 1
-                if q.get("status") == "scheduled":
-                    waiting_days.add(d_str)
-            if len(waiting_days) > 1:
-                sorted_days = sorted(waiting_days)
-                for earlier_day in sorted_days[:-1]:
-                    if active_by_day.get(earlier_day, 0) < daily_limit:
-                        needs_fix = True
-                        break
+                if q.get("status") == "scheduled" and not q.get("pinned_slot"):
+                    unpinned_waiting_days.append(d_str)
+
+            if unpinned_waiting_days:
+                last_waiting_dt = datetime.strptime(max(unpinned_waiting_days), "%Y-%m-%d").replace(tzinfo=local_tz)
+                check_dt = earliest_base_day
+                while check_dt < last_waiting_dt:
+                    d_str = check_dt.strftime("%Y-%m-%d")
+                    if active_by_day.get(d_str, 0) < daily_limit:
+                        if d_str == today_str:
+                            # In same-day mode, only treat Today as a gap if a future slot still exists today.
+                            cand = _next_available_slot(taken_slots, check_dt, now_local, slots, daily_limit)
+                            if cand.strftime("%Y-%m-%d") == today_str:
+                                needs_fix = True
+                                break
+                        else:
+                            needs_fix = True
+                            break
+                    check_dt += timedelta(days=1)
 
         if needs_fix:
             rebalanced += recalculate_pending_schedule_slots(platform_filter=plat)
@@ -804,16 +998,17 @@ def create_schedule_batch(
     When `prioritize=True`, selected items are placed at the front of their platform's waiting queue.
     """
     cfg = get_scheduler_config()
-    slots = [s.strip() for s in (time_slots or cfg.get("time_slots") or DEFAULT_TIME_SLOTS) if s.strip()] or list(DEFAULT_TIME_SLOTS)
+    slots = _clean_time_slots(time_slots or cfg.get("time_slots"))
     explicit_limit = _clamp_per_day(per_day) if per_day is not None else None
 
     local_tz = datetime.now().astimezone().tzinfo or timezone.utc
-    if start_date:
-        base_day = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=local_tz)
-    else:
-        base_day = datetime.now(local_tz).replace(hour=0, minute=0, second=0, microsecond=0)
-
     now_local = datetime.now(local_tz)
+    explicit_base_day = (
+        datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=local_tz)
+        if start_date
+        else None
+    )
+
     queue = _load_queue()
     added: list[dict[str, Any]] = []
 
@@ -824,7 +1019,7 @@ def create_schedule_batch(
         for q in queue:
             if q.get("library_item_id") in sel_set and q.get("status") in {"scheduled", "failed", "blocked_review"}:
                 continue
-            if q.get("status") == "scheduled":
+            if q.get("status") == "scheduled" and not q.get("pinned_slot"):
                 plat = q.get("platform") or "instagram"
                 deferred_by_plat.setdefault(plat, []).append(q)
             else:
@@ -866,9 +1061,12 @@ def create_schedule_batch(
 
         plat = "youtube" if lib_item.get("source") == "youtube" else "instagram"
         plat_limit = explicit_limit if explicit_limit is not None else _get_platform_daily_limit(cfg, plat)
-        plat_base_day = base_day
-        if not start_date and _uploads_today_count(queue, platform_filter=plat) >= plat_limit:
-            plat_base_day = base_day + timedelta(days=1)
+        uploads_today = _uploads_today_count(queue, platform_filter=plat)
+        plat_base_day = (
+            explicit_base_day
+            if explicit_base_day is not None
+            else _default_schedule_base_day(cfg, now_local, uploads_today, plat_limit)
+        )
         plat_taken = taken_by_plat.setdefault(plat, set())
         target_local = _next_available_slot(plat_taken, plat_base_day, now_local, slots, plat_limit)
         local_key = target_local.strftime("%Y-%m-%d %H:%M")
@@ -894,14 +1092,18 @@ def create_schedule_batch(
             "error": None,
         }
         queue.append(entry)
+        already_queued_ids.add(item_id)
         added.append(entry)
 
     if prioritize:
         for plat, items_list in deferred_by_plat.items():
             plat_limit = explicit_limit if explicit_limit is not None else _get_platform_daily_limit(cfg, plat)
-            plat_base_day = base_day
-            if not start_date and _uploads_today_count(queue, platform_filter=plat) >= plat_limit:
-                plat_base_day = base_day + timedelta(days=1)
+            uploads_today = _uploads_today_count(queue, platform_filter=plat)
+            plat_base_day = (
+                explicit_base_day
+                if explicit_base_day is not None
+                else _default_schedule_base_day(cfg, now_local, uploads_today, plat_limit)
+            )
             plat_taken = taken_by_plat.setdefault(plat, set())
             for q in items_list:
                 target_local = _next_available_slot(plat_taken, plat_base_day, now_local, slots, plat_limit)
@@ -960,8 +1162,9 @@ async def _prepare_edited_assets(
     cfg: dict[str, Any],
     learning_ctx: str,
     work_dir: Path,
-) -> tuple[str, Optional[str]]:
-    """Run AI Director FX + Pro Captions + Subscribe CTA + AI Thumbnail into a temp workspace."""
+    is_preview: bool = False,
+) -> tuple[str, Optional[str], dict[str, Any]]:
+    """Run IG-only AI Director FX (with video-adaptive IG signature techniques) + Thumbnail into a temp workspace."""
     src_video = str(item["video_path"])
     work_dir.mkdir(parents=True, exist_ok=True)
     edited_video = str(work_dir / f"edited_{item['id']}.mp4")
@@ -971,28 +1174,11 @@ async def _prepare_edited_assets(
     vibe: VibeType = cfg.get("vibe", "auto")
     cap_mode: CaptionMode = cfg.get("caption_mode", "romanized")
     cap_style: CaptionStyle = cfg.get("caption_style", "auto")
+    ig_edit_style = str(cfg.get("ig_edit_style") or "auto")
 
-    # Apply Lab rules ONLY when explicitly promoted (auto_apply_to_autopilot=True)
-    from app.services.lab_studio import get_active_autopilot_lab_rules
-
-    lab_rules = get_active_autopilot_lab_rules()
+    # IG uses its own video-driven English AI Director settings (isolated from YouTube 2D Telugu learnings)
     lab_enabled_effects: Optional[list[str]] = None
-    effective_learning_ctx = learning_ctx
-    if lab_rules:
-        if vibe == "auto" and lab_rules.get("preferred_vibe") and lab_rules["preferred_vibe"] != "auto":
-            vibe = lab_rules["preferred_vibe"]  # type: ignore[assignment]
-        if cap_style == "auto" and lab_rules.get("preferred_caption_style") and lab_rules["preferred_caption_style"] != "auto":
-            cap_style = lab_rules["preferred_caption_style"]  # type: ignore[assignment]
-        drops = set(lab_rules.get("drop_effects") or [])
-        boosts = [e for e in (lab_rules.get("boost_effects") or []) if e not in drops]
-        base_pool = boosts if boosts else [e for e in ("zoom_in", "zoom_out", "bloom", "punch_in") if e not in drops]
-        if base_pool:
-            lab_enabled_effects = base_pool
-        if lab_rules.get("notes"):
-            effective_learning_ctx = (
-                f"{learning_ctx}\nPROMOTED LAB RULES:\n"
-                + "\n".join(f"- {n}" for n in lab_rules["notes"][:4])
-            ).strip()
+    effective_learning_ctx = ""
 
     edl: dict[str, Any] = {
         "vibe": "minimal",
@@ -1016,13 +1202,15 @@ async def _prepare_edited_assets(
                 vibe=vibe,
                 enabled_effects=lab_enabled_effects,
                 learning_context=effective_learning_ctx,
+                ig_edit_style=ig_edit_style,
+                is_preview=is_preview,
             )
             edl["subscribe_cta"] = bool(cfg.get("subscribe_cta", True))
             edl["subscribe_text"] = str(cfg.get("subscribe_text") or "Subscribe for more")[:36]
         except Exception as exc:
             logger.warning("Auto-scheduler AI Director fallback for %s: %s", item.get("id"), exc)
 
-    if cfg.get("enable_captions", True):
+    if cfg.get("enable_captions", False):
         try:
             cap_res = await generate_video_captions(
                 video_path=src_video,
@@ -1039,13 +1227,43 @@ async def _prepare_edited_assets(
             logger.warning("Auto-scheduler captions skipped for %s: %s", item.get("id"), exc)
 
     edl["mirror_horizontal"] = bool(cfg.get("ig_mirror_flip", False))
-    edl["render_hook_banner"] = False
+    hook_txt = str(edl.get("hook_text") or "").strip()
+    if not hook_txt or re.search(r"[\u0900-\u0D7F]", hook_txt):
+        edl["hook_text"] = "Effortless grace"
+    edl["render_hook_banner"] = not bool(edl.get("suppress_hook_banner", False))
+
+    ig_tech = str(edl.get("ig_technique") or "clean_cinematic")
+    ig_pal = (edl.get("ig_palette") or {}).get("id") if isinstance(edl.get("ig_palette"), dict) else None
+    ig_reason = str(edl.get("ig_technique_reason") or "")
+    adds_sec = float(edl.get("adds_duration_sec") or 0.0)
+    logger.info(
+        "IG edit plan for %s: technique=%s palette=%s (+%.1fs) — %s",
+        item.get("id"),
+        ig_tech,
+        ig_pal,
+        adds_sec,
+        ig_reason,
+    )
+
+    if not is_preview:
+        from app.services.ig_techniques import record_ig_technique
+
+        record_ig_technique(
+            technique_id=ig_tech,
+            palette_id=ig_pal,
+            job_id=f"sched_{item['id']}",
+            title_badge=str(edl.get("ig_badge_text") or ""),
+        )
+
+    fx_names = [s.get("effect") for s in (edl.get("segments") or []) if s.get("effect")]
+    if ig_tech and ig_tech != "clean_cinematic":
+        fx_names.append(ig_tech)
 
     record_job_edit_recipe(
         job_id=f"sched_{item['id']}",
         vibe=str(edl.get("vibe", "auto")),
         color_grade=str(edl.get("color_grade", "none")),
-        effects=[s.get("effect") for s in (edl.get("segments") or []) if s.get("effect")],
+        effects=fx_names,
         caption_style=str(edl.get("caption_style", "hormozi")),
         caption_mode=cap_mode,
         hook_text=str(edl.get("hook_text", "")),
@@ -1072,23 +1290,32 @@ async def _prepare_edited_assets(
     except Exception as exc:
         logger.warning("Auto-scheduler thumbnail skipped for %s: %s", item.get("id"), exc)
 
-    return final_video_path, final_thumb
+    edit_meta = {
+        "technique": ig_tech,
+        "palette": (edl.get("ig_palette") or {}).get("name") if isinstance(edl.get("ig_palette"), dict) else None,
+        "badge_text": edl.get("ig_badge_text") or "",
+        "adds_duration_sec": adds_sec,
+        "reason": ig_reason,
+    }
+    return final_video_path, final_thumb, edit_meta
 
 
-async def preview_edit_library_item(item: dict[str, Any]) -> str:
+async def preview_edit_library_item(item: dict[str, Any]) -> dict[str, Any]:
     """Render a test edit of a single IG library item into data/previews for in-browser review."""
     cfg = get_scheduler_config()
     with Session(engine) as session:
         learning_ctx = build_learning_context(session)
     preview_dir = Path(settings.VIDEOS_DIR).resolve().parent / "previews"
     preview_dir.mkdir(parents=True, exist_ok=True)
-    edited_video, _ = await _prepare_edited_assets(item, cfg, learning_ctx, preview_dir)
+    edited_video, _, edit_meta = await _prepare_edited_assets(
+        item, cfg, learning_ctx, preview_dir, is_preview=True
+    )
     target = preview_dir / f"preview_{item['id']}.mp4"
     if edited_video != str(target) and Path(edited_video).is_file():
         import shutil
 
         shutil.copy2(edited_video, target)
-    return str(target)
+    return {"output_path": str(target), **edit_meta}
 
 
 async def process_due_scheduled_uploads(
@@ -1096,7 +1323,14 @@ async def process_due_scheduled_uploads(
     platform_filter: Optional[str] = None,
     target_sched_id: Optional[str] = None,
 ) -> int:
-    """Edit & upload scheduled videos immediately (up to daily_limit/day) with future publishAt."""
+    """Edit & upload scheduled videos up to daily_limit/day with future publishAt.
+
+    - In Next-Day mode (`schedule_for_tomorrow=True`, default): uploads today's full quota
+      into Tomorrow's (and next open future day's) 5 AM–9 PM slots so opening the laptop
+      late never misses morning uploads or wastes daily quota.
+    - Reloads queue state between items and immediately backfills slots if an item is
+      blocked by safety review or fails, preventing gaps in tomorrow's schedule.
+    """
     global _current_item_task, _cancel_requested
     if _scheduler_lock.locked():
         return 0
@@ -1112,88 +1346,202 @@ async def process_due_scheduled_uploads(
         if not target_sched_id:
             sync_autopilot_library()
             normalize_schedule_if_needed(platform_filter=platform_filter)
-        cfg = get_scheduler_config()
-        queue = _load_queue()
+
         local_tz = datetime.now().astimezone().tzinfo or timezone.utc
-        now_local = datetime.now(local_tz)
-        today_str = now_local.strftime("%Y-%m-%d")
         processed = 0
+        visited_ids: set[str] = set()
+        limit_logged_platforms: set[str] = set()
+        paused_platforms: set[str] = set()
 
-        for item in queue:
-            if target_sched_id and item.get("id") != target_sched_id:
-                continue
-            if item.get("status") != "scheduled":
-                continue
+        while True:
+            cfg = get_scheduler_config()
+            queue = _load_queue()
+            now_local = datetime.now(local_tz)
+            today_str = now_local.strftime("%Y-%m-%d")
+            tomorrow_str = (now_local + timedelta(days=1)).strftime("%Y-%m-%d")
+            day_after_tomorrow_str = (now_local + timedelta(days=2)).strftime("%Y-%m-%d")
+            schedule_for_tomorrow = bool(cfg.get("schedule_for_tomorrow", True))
+            preupload_extra = bool(cfg.get("preupload_extra_on_quota", False))
+            api_limit = int(cfg.get("yt_api_daily_units", 10000))
 
-            lib_item = get_library_item(item.get("library_item_id", ""))
-            is_yt_source = (lib_item or {}).get("source") == "youtube" or item.get("platform") == "youtube"
-            item_platform = "youtube" if is_yt_source else "instagram"
-            if platform_filter and item_platform != platform_filter:
-                continue
-            if not force_one and not target_sched_id:
-                plat_enabled = (
-                    bool(cfg.get("yt_autopilot_enabled"))
-                    if item_platform == "youtube"
-                    else bool(cfg.get("ig_autopilot_enabled"))
-                )
-                if not plat_enabled:
+            ordered_queue = sorted(queue, key=lambda q: q.get("publish_at_local", "9999"))
+            selected_item: Optional[dict[str, Any]] = None
+            selected_lib: Optional[dict[str, Any]] = None
+            selected_platform = "instagram"
+            selected_is_yt = False
+            selected_daily_limit = 5
+            selected_uploads_now = 0
+            mutated_queue = False
+
+            for candidate in ordered_queue:
+                cid = str(candidate.get("id") or "")
+                if not cid or cid in visited_ids:
                     continue
-            manual_yt = find_manual_uploaded_job((lib_item or {}).get("instagram_url"))
-            if manual_yt:
-                item["status"] = "uploaded_scheduled"
-                item["youtube_url"] = manual_yt
-                if item.get("library_item_id"):
-                    mark_library_item_uploaded(item["library_item_id"], youtube_url=manual_yt)
-                _save_queue(queue)
-                continue
+                if target_sched_id and cid != target_sched_id:
+                    continue
+                if candidate.get("status") != "scheduled":
+                    continue
 
-            plat_daily_limit = _get_platform_daily_limit(cfg, item_platform)
-            uploads_now = _uploads_today_count(queue, platform_filter=item_platform)
-            if not force_one and uploads_now >= plat_daily_limit:
-                # If user enabled extra next-day pre-uploading and API units remain today, pre-upload up to +2 tomorrow items
-                api_limit = int(cfg.get("yt_api_daily_units", 10000))
+                lib_item = get_library_item(candidate.get("library_item_id", ""))
+                is_yt_source = (lib_item or {}).get("source") == "youtube" or candidate.get("platform") == "youtube"
+                item_platform = "youtube" if is_yt_source else "instagram"
+                if platform_filter and item_platform != platform_filter:
+                    continue
+                if item_platform in paused_platforms:
+                    continue
+                if not force_one and not target_sched_id:
+                    plat_enabled = (
+                        bool(cfg.get("yt_autopilot_enabled"))
+                        if item_platform == "youtube"
+                        else bool(cfg.get("ig_autopilot_enabled"))
+                    )
+                    if not plat_enabled:
+                        continue
+
+                # Skip/clean missing local files
+                video_path = candidate.get("video_path")
+                if not video_path or not Path(video_path).is_file():
+                    if candidate.get("library_item_id"):
+                        delete_library_item(candidate["library_item_id"])
+                    _remove_queue_item(cid)
+                    recalculate_pending_schedule_slots(platform_filter=item_platform)
+                    mutated_queue = True
+                    break
+
+                # Guard against re-uploading already-uploaded library items (manual or duplicate queue entry)
+                lib_id = candidate.get("library_item_id")
+                already_uploaded_in_queue = bool(lib_id) and any(
+                    q.get("library_item_id") == lib_id and q.get("status") == "uploaded_scheduled"
+                    for q in queue
+                )
+                manual_yt = find_manual_uploaded_job((lib_item or {}).get("instagram_url"))
+                if (lib_item and lib_item.get("uploaded_to_youtube")) or already_uploaded_in_queue or manual_yt:
+                    yt_url = manual_yt or (lib_item or {}).get("youtube_url")
+                    if already_uploaded_in_queue:
+                        _remove_queue_item(cid)
+                    else:
+                        _update_queue_item(cid, {"status": "uploaded_scheduled", "youtube_url": yt_url})
+                    if lib_id and not (lib_item and lib_item.get("uploaded_to_youtube")):
+                        mark_library_item_uploaded(lib_id, youtube_url=yt_url)
+                    recalculate_pending_schedule_slots(platform_filter=item_platform)
+                    mutated_queue = True
+                    break
+
+                # Guard against stale waiting copy of a safety-blocked library item
+                if lib_item and lib_item.get("safety_status") == "blocked":
+                    has_blocked_entry = bool(lib_id) and any(
+                        q.get("library_item_id") == lib_id and q.get("status") == "blocked_review"
+                        for q in queue
+                    )
+                    if has_blocked_entry:
+                        _remove_queue_item(cid)
+                    else:
+                        _update_queue_item(
+                            cid,
+                            {
+                                "status": "blocked_review",
+                                "error": lib_item.get("safety_reason") or "Flagged by safety filter",
+                            },
+                        )
+                    recalculate_pending_schedule_slots(platform_filter=item_platform)
+                    mutated_queue = True
+                    break
+
+                plat_daily_limit = _get_platform_daily_limit(cfg, item_platform)
+                uploads_now = _uploads_today_count(queue, platform_filter=item_platform)
+                item_day = (candidate.get("publish_at_local") or "").split(" ")[0]
                 units_left = max(0, api_limit - _get_api_units_used(queue, item_platform))
-                item_day = (item.get("publish_at_local") or "").split(" ")[0]
-                can_preupload = (
-                    bool(cfg.get("preupload_extra_on_quota", True))
-                    and units_left >= _YT_UPLOAD_UNIT_COST
-                    and uploads_now < plat_daily_limit + 2
-                    and item_day > today_str
-                )
-                if not can_preupload:
-                    logger.info("Daily scheduled upload limit reached for %s (%d).", item_platform, plat_daily_limit)
-                    continue
 
-            video_path = item.get("video_path")
-            if not video_path or not Path(video_path).is_file():
-                # Video was deleted from local disk — remove from waiting queue rather than marking failed
-                if item.get("library_item_id"):
-                    delete_library_item(item["library_item_id"])
-                queue[:] = [q for q in queue if q.get("id") != item.get("id")]
-                _save_queue(queue)
+                if not force_one:
+                    if schedule_for_tomorrow:
+                        if uploads_now >= plat_daily_limit:
+                            can_preupload = (
+                                preupload_extra
+                                and uploads_now < plat_daily_limit + 2
+                                and units_left >= _YT_UPLOAD_UNIT_COST
+                                and (not item_day or item_day <= day_after_tomorrow_str)
+                            )
+                            if not can_preupload:
+                                if item_platform not in limit_logged_platforms:
+                                    logger.info(
+                                        "Daily scheduled upload limit reached for %s (%d).",
+                                        item_platform,
+                                        plat_daily_limit,
+                                    )
+                                    limit_logged_platforms.add(item_platform)
+                                continue
+                    else:
+                        if item_day > today_str:
+                            can_preupload = (
+                                preupload_extra
+                                and item_day == tomorrow_str
+                                and uploads_now >= plat_daily_limit
+                                and uploads_now < plat_daily_limit + 2
+                                and units_left >= _YT_UPLOAD_UNIT_COST
+                            )
+                            if not can_preupload:
+                                continue
+                        elif uploads_now >= plat_daily_limit:
+                            if item_platform not in limit_logged_platforms:
+                                logger.info(
+                                    "Daily scheduled upload limit reached for %s (%d).",
+                                    item_platform,
+                                    plat_daily_limit,
+                                )
+                                limit_logged_platforms.add(item_platform)
+                            continue
+
+                selected_item = candidate
+                selected_lib = lib_item
+                selected_platform = item_platform
+                selected_is_yt = is_yt_source
+                selected_daily_limit = plat_daily_limit
+                selected_uploads_now = uploads_now
+                break
+
+            if mutated_queue:
                 continue
+            if selected_item is None:
+                break
+
+            item = selected_item
+            sched_id = str(item["id"])
+            visited_ids.add(sched_id)
+            lib_item = selected_lib
+            item_platform = selected_platform
+            is_yt_source = selected_is_yt
+            plat_daily_limit = selected_daily_limit
+            uploads_now = selected_uploads_now
+            video_path = str(item["video_path"])
 
             # Ensure publishAt is always in the future (if laptop was off past the slot, bump cleanly)
             try:
-                pub_dt = datetime.fromisoformat(item["publish_at_utc"].replace("Z", "+00:00"))
+                pub_dt = datetime.fromisoformat(str(item.get("publish_at_utc", "")).replace("Z", "+00:00"))
             except Exception:
                 pub_dt = datetime.now(timezone.utc)
             if pub_dt <= datetime.now(timezone.utc) + timedelta(minutes=5):
                 taken = {
                     q.get("publish_at_local", "")
                     for q in queue
-                    if q.get("id") != item.get("id")
+                    if q.get("id") != sched_id
                     and (q.get("platform") or "instagram") == item_platform
-                    and q.get("status") in {"editing", "uploading", "uploaded_scheduled"}
+                    and q.get("status") in {"scheduled", "editing", "uploading", "uploaded_scheduled"}
                 }
-                base_day = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+                base_day = _default_schedule_base_day(cfg, now_local, uploads_now, plat_daily_limit)
                 next_local = _next_available_slot(
                     taken, base_day, now_local, cfg.get("time_slots") or DEFAULT_TIME_SLOTS, plat_daily_limit
                 )
                 item["publish_at_local"] = next_local.strftime("%Y-%m-%d %H:%M")
                 item["publish_at_utc"] = next_local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                _update_queue_item(
+                    sched_id,
+                    {
+                        "publish_at_local": item["publish_at_local"],
+                        "publish_at_utc": item["publish_at_utc"],
+                    },
+                )
 
-            work_dir = _data_dir() / "videos" / f"sched_{item['id']}"
+            work_dir = _data_dir() / "videos" / f"sched_{sched_id}"
             cancel_ev = threading.Event()
 
             async def _run_item() -> bool:
@@ -1206,10 +1554,10 @@ async def process_due_scheduled_uploads(
                         "step_index": 1,
                         "total_steps": 5,
                         "step_label": "4-Layer Safety Scan (Pixels + Audio)...",
-                        "item_id": item["id"],
+                        "item_id": sched_id,
                         "filename": _display_name(item),
                     })
-                    _save_queue(queue)
+                    _update_queue_item(sched_id, {"status": "safety_check"})
                     safety_res = await review_video_safety(
                         video_path=video_path,
                         api_key=settings.GEMINI_API_KEY,
@@ -1222,7 +1570,7 @@ async def process_due_scheduled_uploads(
                         item["error"] = reason
                         if item.get("library_item_id"):
                             set_library_safety_status(item["library_item_id"], "blocked", reason)
-                        _save_queue(queue)
+                        _update_queue_item(sched_id, {"status": "blocked_review", "error": reason})
                         return False
                     if item.get("library_item_id"):
                         set_library_safety_status(item["library_item_id"], "approved", str(safety_res.get("reason") or ""))
@@ -1238,10 +1586,10 @@ async def process_due_scheduled_uploads(
                         if is_yt_source
                         else "Running AI Director FX & Captions..."
                     ),
-                    "item_id": item["id"],
+                    "item_id": sched_id,
                     "filename": _display_name(item),
                 })
-                _save_queue(queue)
+                _update_queue_item(sched_id, {"status": "editing"})
 
                 with Session(engine) as session:
                     learning_ctx = build_learning_context(session)
@@ -1253,8 +1601,8 @@ async def process_due_scheduled_uploads(
 
                 meta_caption = item.get("ig_caption") or ""
                 if is_yt_source:
-                    edited_video = str(work_dir / f"narrated_{item['id']}.mp4")
-                    thumb_out = str(work_dir / f"thumb_{item['id']}.jpg")
+                    edited_video = str(work_dir / f"narrated_{sched_id}.mp4")
+                    thumb_out = str(work_dir / f"thumb_{sched_id}.jpg")
                     work_dir.mkdir(parents=True, exist_ok=True)
                     script_res = await generate_narrator_script(
                         video_path=video_path,
@@ -1304,7 +1652,8 @@ async def process_due_scheduled_uploads(
                         f"{meta_caption}"
                     ).strip()
                 else:
-                    edited_video, edited_thumb = await _prepare_edited_assets(item, cfg, learning_ctx, work_dir)
+                    prep_res = await _prepare_edited_assets(item, cfg, learning_ctx, work_dir)
+                    edited_video, edited_thumb = prep_res[0], prep_res[1]
 
                 _current_activity.update({
                     "step_index": 4,
@@ -1315,8 +1664,8 @@ async def process_due_scheduled_uploads(
                     ig_username=item.get("ig_username") or "",
                     api_key=settings.GEMINI_API_KEY,
                     video_path=edited_video,
-                    learning_context=learning_ctx,
-                    narration_language=cfg.get("yt_language", "telugu") if is_yt_source else None,
+                    learning_context=learning_ctx if is_yt_source else "",
+                    narration_language=cfg.get("yt_language", "telugu") if is_yt_source else "english",
                 )
 
                 item["status"] = "uploading"
@@ -1327,10 +1676,10 @@ async def process_due_scheduled_uploads(
                     "step_index": 5,
                     "total_steps": 5,
                     "step_label": f"Uploading to YouTube ({target_slot})...",
-                    "item_id": item["id"],
+                    "item_id": sched_id,
                     "filename": _display_name(item),
                 })
-                _save_queue(queue)
+                _update_queue_item(sched_id, {"status": "uploading", "title": meta["ai_title"]})
 
                 yt_res = await upload_to_youtube(
                     video_path=edited_video,
@@ -1344,12 +1693,17 @@ async def process_due_scheduled_uploads(
                     publish_at=item["publish_at_utc"],
                     cancel_event=cancel_ev,
                 )
-                item["status"] = "uploaded_scheduled"
-                item["youtube_url"] = yt_res.get("youtube_url")
-                item["uploaded_on_local_date"] = today_str
-                item["uploaded_at_local"] = datetime.now(local_tz).strftime("%Y-%m-%d %H:%M")
-                item["uploaded_via"] = os.environ.get("INSTA2TUBE_RUNNER_MODE", "app")
-                item["error"] = None
+                done_local = datetime.now(local_tz)
+                done_fields = {
+                    "status": "uploaded_scheduled",
+                    "youtube_url": yt_res.get("youtube_url"),
+                    "uploaded_on_local_date": done_local.strftime("%Y-%m-%d"),
+                    "uploaded_at_local": done_local.strftime("%Y-%m-%d %H:%M"),
+                    "uploaded_via": os.environ.get("INSTA2TUBE_RUNNER_MODE", "app"),
+                    "error": None,
+                }
+                item.update(done_fields)
+                _update_queue_item(sched_id, done_fields)
                 _record_api_units(item_platform, _YT_UPLOAD_UNIT_COST)
 
                 if item.get("library_item_id"):
@@ -1360,25 +1714,56 @@ async def process_due_scheduled_uploads(
                     )
                 return True
 
+            need_slot_backfill = False
+            stop_loop = False
             try:
                 _current_item_task = asyncio.create_task(_run_item())
                 did_upload = await _current_item_task
                 if did_upload:
                     processed += 1
-                    if force_one:
-                        break
+                    if force_one or target_sched_id:
+                        stop_loop = True
+                else:
+                    # Blocked by safety review: pull the next waiting video into the freed slot immediately.
+                    need_slot_backfill = True
+                    if target_sched_id:
+                        stop_loop = True
             except asyncio.CancelledError:
                 cancel_ev.set()
-                logger.info("Scheduled auto-edit/upload stopped by user for %s", item.get("id"))
-                item["status"] = "failed"
-                item["error"] = "Stopped by user"
+                logger.info("Scheduled auto-edit/upload stopped by user for %s", sched_id)
+                _update_queue_item(sched_id, {"status": "failed", "error": "Stopped by user"})
                 if _cancel_requested:
-                    break
-                raise
+                    stop_loop = True
+                else:
+                    raise
             except Exception as exc:
-                logger.exception("Scheduled auto-edit/upload failed for %s", item.get("id"))
-                item["status"] = "failed"
-                item["error"] = str(exc)
+                logger.exception("Scheduled auto-edit/upload failed for %s", sched_id)
+                err_txt = str(exc)
+                err_low = err_txt.lower()
+                if "invalid_grant" in err_low or "expired or revoked" in err_low:
+                    ch_label = "YouTube 2D" if item_platform == "youtube" else "Channel 1 (IG)"
+                    _update_queue_item(
+                        sched_id,
+                        {
+                            "status": "failed",
+                            "error": f"YouTube login expired — reconnect {ch_label} in Settings, then click Retry.",
+                        },
+                    )
+                    flag = "yt_autopilot_enabled" if item_platform == "youtube" else "ig_autopilot_enabled"
+                    update_scheduler_config({flag: False})
+                    paused_platforms.add(item_platform)
+                    if target_sched_id:
+                        stop_loop = True
+                elif "quotaexceeded" in err_low or "uploadlimitexceeded" in err_low:
+                    _update_queue_item(sched_id, {"status": "failed", "error": err_txt})
+                    paused_platforms.add(item_platform)
+                    if target_sched_id:
+                        stop_loop = True
+                else:
+                    _update_queue_item(sched_id, {"status": "failed", "error": err_txt})
+                    need_slot_backfill = True
+                    if target_sched_id:
+                        stop_loop = True
             finally:
                 _current_item_task = None
                 _current_activity.update({
@@ -1391,7 +1776,11 @@ async def process_due_scheduled_uploads(
                     "filename": None,
                 })
                 shutil.rmtree(work_dir, ignore_errors=True)
-                _save_queue(queue)
+
+            if need_slot_backfill:
+                recalculate_pending_schedule_slots(platform_filter=item_platform)
+            if stop_loop:
+                break
 
         return processed
 

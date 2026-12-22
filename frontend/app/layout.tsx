@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { SidebarNav } from "@/components/sidebar-nav";
+import { TopBar } from "@/components/top-bar";
 import { Toaster } from "@/components/ui/toaster";
 
 export const metadata: Metadata = {
@@ -25,8 +26,9 @@ export default function RootLayout({
 
         <SidebarNav />
 
-        <div className="lg:pl-64">
-          <main className="min-h-screen w-full px-4 py-6 sm:px-6 lg:px-8">
+        <div className="lg:pl-56">
+          <TopBar />
+          <main className="min-h-[calc(100vh-3rem)] w-full px-4 py-4 sm:px-5 lg:px-6">
             {children}
           </main>
         </div>

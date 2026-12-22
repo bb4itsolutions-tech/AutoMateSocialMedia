@@ -98,12 +98,14 @@ async def _run_pipeline_with_session(
         )
 
         learning_ctx = build_learning_context(session)
+        is_yt_url = "youtube.com" in job.instagram_url.lower() or "youtu.be" in job.instagram_url.lower()
         ai_result = await generate_metadata(
             ig_caption=ig_caption,
             ig_username=ig_username,
             api_key=settings.GEMINI_API_KEY,
             video_path=job.video_path,
             learning_context=learning_ctx,
+            narration_language=None if is_yt_url else "english",
         )
 
         ai_tags_str = ai_result.get("ai_tags", "")

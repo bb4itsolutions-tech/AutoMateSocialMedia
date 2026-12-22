@@ -1,5 +1,6 @@
 # Python / Backend
 backend/.venv/
+backend/bin/
 backend/__pycache__/
 **/__pycache__/
 *.py[cod]
@@ -23,6 +24,10 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 *.log
+*.exe
+*.7z
+code.zip
+ffmpeg-*/
 
 # Never push videos, audio, or secrets
 *.mp4

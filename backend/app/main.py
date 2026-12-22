@@ -10,6 +10,10 @@ from pydantic import BaseModel
 from sqlmodel import Session
 
 from app.config import settings
+from app.services.media_tools import ensure_ffmpeg_on_path
+
+ensure_ffmpeg_on_path()
+
 from app.database import create_db_and_tables, engine, get_session
 from app.models import ProviderQuota
 from app.routers import accounts, jobs, lab, library, settings as settings_router, youtube

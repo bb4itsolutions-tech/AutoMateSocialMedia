@@ -284,8 +284,6 @@ async def sync_youtube_performance(session: Session) -> dict[str, Any]:
             + [a["youtube_id"] for a in auto_uploads if a.get("youtube_id")]
         )
     )
-    if not video_ids:
-        return {"synced": 0, "message": "No uploaded YouTube videos to sync yet."}
 
     def _fetch_stats() -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
         stats_map: dict[str, dict[str, Any]] = {}
@@ -302,7 +300,7 @@ async def sync_youtube_performance(session: Session) -> dict[str, Any]:
 
                 youtube = build("youtube", "v3", credentials=creds)
                 try:
-                    ch_resp = youtube.channels().list(part="snippet,statistics", mine=True).execute()
+                    ch_resp = youtube.channels().list(part="snippet,statistics,contentDetails", mine=True).execute()
                     ch_items = ch_resp.get("items") or []
                     if ch_items:
                         ch = ch_items[0]
@@ -314,6 +312,19 @@ async def sync_youtube_performance(session: Session) -> dict[str, Any]:
                             "total_views": int(ch_st.get("viewCount", 0)),
                             "video_count": int(ch_st.get("videoCount", 0)),
                         }
+                        # Also pull recent channel uploads so stats populate even on a fresh local DB
+                        uploads_pl = ((ch.get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads")
+                        if uploads_pl:
+                            try:
+                                pl_resp = youtube.playlistItems().list(
+                                    part="contentDetails", playlistId=uploads_pl, maxResults=25
+                                ).execute()
+                                for pli in pl_resp.get("items") or []:
+                                    v_id = (pli.get("contentDetails") or {}).get("videoId")
+                                    if v_id and v_id not in video_ids:
+                                        video_ids.append(v_id)
+                            except Exception:
+                                pass
                 except Exception as ch_exc:
                     logger.warning("Channel stats fetch failed for %s: %s", slot, ch_exc)
 

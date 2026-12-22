@@ -41,6 +41,7 @@ import {
   type DramaLine,
   type GeminiQuotaStatus,
   type LabScriptBeat,
+  type LabStoryOverview,
   type LabState,
   type LabVoicePreset,
 } from "@/lib/api";
@@ -73,11 +74,12 @@ export function AiLabStudio() {
   const { toast } = useToast();
   const [state, setState] = React.useState<LabState | null>(null);
   const [loading, setLoading] = React.useState(true);
-  const [mode, setMode] = React.useState<"lab" | "drama" | "youtube">("youtube");
+  const [mode, setMode] = React.useState<"lab" | "youtube">("youtube");
 
   // YouTube Lab Playground state
   const [ytTopic, setYtTopic] = React.useState("3 psychological tricks that make people remember you");
   const [ytLang, setYtLang] = React.useState<"english" | "hindi" | "telugu">("telugu");
+  const [ytTone, setYtTone] = React.useState<"storytelling" | "satire" | "energetic">("storytelling");
   const [ytDuration, setYtDuration] = React.useState(35);
   const [ytScript, setYtScript] = React.useState("");
   const [ytEditPrompt, setYtEditPrompt] = React.useState("");
@@ -85,23 +87,29 @@ export function AiLabStudio() {
 
   const [voicePresets, setVoicePresets] = React.useState<Record<string, LabVoicePreset[]>>({});
   const [ytVoice, setYtVoice] = React.useState("gemini:Leda");
-  const [ytRate, setYtRate] = React.useState(10);
-  const [ytPitch, setYtPitch] = React.useState(4);
-  const [ytVolumeDb, setYtVolumeDb] = React.useState(4);
-  const [ytCuteness, setYtCuteness] = React.useState(15);
+  const [ytRate, setYtRate] = React.useState(5);
+  const [ytPitch, setYtPitch] = React.useState(2);
+  const [ytVolumeDb, setYtVolumeDb] = React.useState(3);
+  const [ytCuteness, setYtCuteness] = React.useState(20);
   const [ytAudioUrl, setYtAudioUrl] = React.useState("");
   const [ytAudioPath, setYtAudioPath] = React.useState("");
   const [ytGeneratingVoice, setYtGeneratingVoice] = React.useState(false);
   const [ytAllowEdgeFallback, setYtAllowEdgeFallback] = React.useState(false);
   const [ytAutoFitToVideo, setYtAutoFitToVideo] = React.useState(true);
+  const [ytUseKeyframes, setYtUseKeyframes] = React.useState(true);
+  const [ytUseWhisperSync, setYtUseWhisperSync] = React.useState(true);
   const [ytSourceDuration, setYtSourceDuration] = React.useState<number>(0);
   const [ytBeats, setYtBeats] = React.useState<LabScriptBeat[]>([]);
+  const [ytStoryOverview, setYtStoryOverview] = React.useState<LabStoryOverview | null>(null);
   const [geminiQuota, setGeminiQuota] = React.useState<GeminiQuotaStatus | null>(null);
   const [refreshingQuota, setRefreshingQuota] = React.useState(false);
   const [ytVoiceMeta, setYtVoiceMeta] = React.useState<{
     voice: string;
     engine: string;
     audio_duration_sec?: number;
+    max_gap_sec?: number;
+    aligned_to_scenes?: boolean;
+    sync_method?: string;
     tts_model?: string;
     api_key_label?: string;
     fallback_used?: boolean;
@@ -134,7 +142,13 @@ export function AiLabStudio() {
   const [ytSourceUrl, setYtSourceUrl] = React.useState("");
   const [ytSourcePath, setYtSourcePath] = React.useState("");
   const [ytSourceName, setYtSourceName] = React.useState("");
+  const [ytSourceVideoUrl, setYtSourceVideoUrl] = React.useState("");
   const [ytLoadingSource, setYtLoadingSource] = React.useState(false);
+
+  const [ytSyncPlayVideo, setYtSyncPlayVideo] = React.useState(true);
+  const [ytLiveTime, setYtLiveTime] = React.useState(0);
+  const ytAudioRef = React.useRef<HTMLAudioElement | null>(null);
+  const ytSyncVideoRef = React.useRef<HTMLVideoElement | null>(null);
 
   const [ytPkgInstruction, setYtPkgInstruction] = React.useState("");
   const [ytTitle, setYtTitle] = React.useState("");
@@ -202,17 +216,32 @@ export function AiLabStudio() {
     }
     setYtGeneratingScript(true);
     try {
+      const paragraphs = ytScript.trim().split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+      const currentBeats =
+        isEdit && ytBeats.length >= 2
+          ? ytBeats.map((b, idx) => ({
+              ...b,
+              narration: paragraphs.length === ytBeats.length ? paragraphs[idx] : b.narration,
+            }))
+          : undefined;
       const res = await generateYouTubeLabScript({
         topic: ytTopic,
         language: ytLang,
-        duration_sec: ytDuration,
+        duration_sec: ytSourceDuration > 0 ? Math.round(ytSourceDuration) : ytDuration,
         current_script: isEdit ? ytScript : "",
         edit_instruction: isEdit ? ytEditPrompt : "",
+        beats: currentBeats,
+        tone: ytTone,
       });
       setYtScript(res.script);
+      if (res.beats && res.beats.length > 0) {
+        setYtBeats(res.beats);
+      }
       if (isEdit) setYtEditPrompt("");
       void refreshGeminiQuota();
-      toast({ title: isEdit ? "Script updated" : "Script generated" });
+      toast({
+        title: isEdit ? "Script updated (scene sync kept)" : "Script generated",
+      });
     } catch (err) {
       void refreshGeminiQuota();
       toast({ title: "Script error", description: err instanceof Error ? err.message : "Failed", variant: "destructive" });
@@ -233,7 +262,9 @@ export function AiLabStudio() {
         setYtSourceDuration(res.duration_sec);
         setYtDuration(Math.round(res.duration_sec));
       }
-      setYtPreviewUrl(`${API_BASE}${res.video_url}?t=${Date.now()}`);
+      const freshUrl = `${API_BASE}${res.video_url}?t=${Date.now()}`;
+      setYtSourceVideoUrl(freshUrl);
+      setYtPreviewUrl(freshUrl);
       toast({
         title: "Video uploaded",
         description: res.duration_sec ? `${res.filename} (${res.duration_sec.toFixed(1)}s)` : res.filename,
@@ -256,7 +287,9 @@ export function AiLabStudio() {
         setYtSourceDuration(res.duration_sec);
         setYtDuration(Math.round(res.duration_sec));
       }
-      setYtPreviewUrl(`${API_BASE}${res.video_url}?t=${Date.now()}`);
+      const freshUrl = `${API_BASE}${res.video_url}?t=${Date.now()}`;
+      setYtSourceVideoUrl(freshUrl);
+      setYtPreviewUrl(freshUrl);
       toast({
         title: "Video downloaded",
         description: res.duration_sec ? `${res.filename} (${res.duration_sec.toFixed(1)}s)` : res.filename,
@@ -280,9 +313,12 @@ export function AiLabStudio() {
         language: ytLang,
         duration_sec: ytDuration,
         instruction: ytEditPrompt,
+        tone: ytTone,
+        use_keyframes: ytUseKeyframes,
       });
       setYtScript(res.script);
       setYtBeats(res.beats || []);
+      setYtStoryOverview(res.story_overview || null);
       if (res.video_duration_sec && res.video_duration_sec > 0) {
         setYtSourceDuration(res.video_duration_sec);
         setYtDuration(Math.round(res.video_duration_sec));
@@ -328,6 +364,7 @@ export function AiLabStudio() {
         target_duration_sec: ytSourceDuration > 0 ? ytSourceDuration : ytDuration,
         auto_fit_to_video: ytAutoFitToVideo,
         beats: syncedBeats,
+        use_whisper_sync: ytUseWhisperSync,
       });
       setYtAudioUrl(`${API_BASE}${res.audio_url}?t=${Date.now()}`);
       setYtAudioPath(res.audio_path);
@@ -337,6 +374,9 @@ export function AiLabStudio() {
         voice: voiceLabel,
         engine: res.engine || "TTS",
         audio_duration_sec: res.audio_duration_sec,
+        max_gap_sec: res.max_gap_sec,
+        aligned_to_scenes: res.aligned_to_scenes,
+        sync_method: res.sync_method,
         tts_model: res.tts_model,
         api_key_label: res.api_key_label,
         fallback_used: res.fallback_used,
@@ -400,6 +440,8 @@ export function AiLabStudio() {
         voice: ytVoice,
         rate: ytRate,
         pitch: ytPitch,
+        volume_db: ytVolumeDb,
+        cuteness: ytCuteness,
         banner_text: ytBannerText,
         subscribe_enabled: ytSubscribeEnabled,
         subscribe_text: ytSubscribeText,
@@ -625,18 +667,6 @@ export function AiLabStudio() {
             >
               <Wand2 className="h-3.5 w-3.5" />
               1. Edit &amp; Style Lab
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("drama")}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                mode === "drama"
-                  ? "bg-white text-slate-950 shadow"
-                  : "text-slate-300 hover:text-white hover:bg-white/5"
-              }`}
-            >
-              <Film className="h-3.5 w-3.5" />
-              2. Ghibli Drama Maker
             </button>
           </div>
         </div>
@@ -925,188 +955,6 @@ export function AiLabStudio() {
         </div>
       )}
 
-      {!loading && mode === "drama" && state && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-7 glass-card rounded-3xl p-5 space-y-4">
-            <div>
-              <h2 className="text-base font-semibold text-white flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-purple-400" />
-                Create a Multi-Voice Drama Video
-              </h2>
-              <p className="text-xs text-slate-400">
-                Writes a 2–3 character movie scene (not plain narration), gives each character their own voice, adds music, and saves to your chosen folder.
-              </p>
-            </div>
-
-            <textarea
-              rows={2}
-              value={dramaTopic}
-              onChange={(e) => setDramaTopic(e.target.value)}
-              placeholder="Write your short story or drama scene idea..."
-              className="w-full rounded-2xl border border-white/10 bg-slate-950/70 p-3.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/40"
-            />
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <select
-                aria-label="Drama language"
-                value={dramaLang}
-                onChange={(e) => setDramaLang(e.target.value as "telugu" | "hindi" | "english")}
-                className="rounded-full border border-white/10 bg-slate-950 px-3.5 py-2 text-xs font-medium text-slate-200"
-              >
-                <option value="telugu">Language: Telugu</option>
-                <option value="hindi">Language: Hindi</option>
-                <option value="english">Language: English</option>
-              </select>
-
-              <select
-                aria-label="Drama length"
-                value={dramaDuration}
-                onChange={(e) => setDramaDuration(Number(e.target.value))}
-                className="rounded-full border border-white/10 bg-slate-950 px-3.5 py-2 text-xs font-medium text-slate-200"
-              >
-                <option value={25}>Length: ~25s</option>
-                <option value={35}>Length: ~35s</option>
-                <option value={50}>Length: ~50s</option>
-              </select>
-
-              <button
-                type="button"
-                onClick={handleGenerateDramaScript}
-                disabled={generatingScript}
-                className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-slate-200 transition disabled:opacity-60"
-              >
-                {generatingScript ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic2 className="h-3.5 w-3.5" />}
-                {generatingScript ? "Writing Script..." : "1. Write Character Script"}
-              </button>
-            </div>
-
-            {dramaLines.length > 0 && (
-              <div className="space-y-3 pt-3 border-t border-white/10">
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={dramaTitle}
-                    onChange={(e) => setDramaTitle(e.target.value)}
-                    placeholder="Video Title..."
-                    className="flex-1 rounded-full border border-white/10 bg-slate-950 px-4 py-2 text-xs font-semibold text-white"
-                  />
-                  <span className="inline-flex items-center gap-1 rounded-full border border-purple-400/25 bg-purple-500/15 px-3 py-1.5 text-[11px] font-medium text-purple-200">
-                    <Music className="h-3 w-3" /> {dramaMood.replace(/_/g, " ")}
-                  </span>
-                </div>
-
-                <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
-                  {dramaLines.map((ln, idx) => (
-                    <div key={idx} className="rounded-2xl border border-white/10 bg-slate-950/60 p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-purple-300">
-                          {ln.speaker} <span className="text-slate-500 font-normal">({ln.emotion})</span>
-                        </span>
-                        <select
-                          aria-label={`Voice for ${ln.speaker}`}
-                          value={ln.voice_profile}
-                          onChange={(e) => {
-                            const next = [...dramaLines];
-                            next[idx] = { ...ln, voice_profile: e.target.value as DramaLine["voice_profile"] };
-                            setDramaLines(next);
-                          }}
-                          className="rounded-full border border-white/10 bg-slate-900 px-2.5 py-1 text-[10px] font-medium text-slate-200"
-                        >
-                          <option value="cute_female">Voice: Cute Female</option>
-                          <option value="warm_female">Voice: Warm Female</option>
-                          <option value="male">Voice: Male</option>
-                        </select>
-                      </div>
-                      <input
-                        type="text"
-                        value={ln.text}
-                        onChange={(e) => {
-                          const next = [...dramaLines];
-                          next[idx] = { ...ln, text: e.target.value };
-                          setDramaLines(next);
-                        }}
-                        className="w-full rounded-xl border border-white/10 bg-slate-900/80 px-3 py-1.5 text-xs text-white"
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
-                  <div className="relative flex-1">
-                    <FolderOutput className="h-3.5 w-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={dramaOutDir}
-                      onChange={(e) => setDramaOutDir(e.target.value)}
-                      placeholder="Folder path to save Drama videos..."
-                      className="w-full h-10 rounded-full border border-white/10 bg-slate-950 pl-9 pr-3 text-[11px] text-slate-200"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleRenderDrama}
-                    disabled={renderingDrama}
-                    className="inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-purple-500 to-pink-500 px-5 h-10 text-xs font-semibold text-white hover:opacity-95 transition disabled:opacity-60"
-                  >
-                    {renderingDrama ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Film className="h-3.5 w-3.5" />}
-                    {renderingDrama ? "Creating Video..." : "2. Create Drama Video"}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="lg:col-span-5 glass-card rounded-3xl p-5 space-y-3">
-            <div>
-              <h2 className="text-base font-semibold text-white">Your Created Drama Videos</h2>
-              <p className="text-[11px] text-slate-400 truncate">
-                Saved in: <code className="text-slate-300">{state.drama_output_dir}</code>
-              </p>
-            </div>
-
-            <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
-              {state.drama_renders.map((d) => (
-                <div key={d.id} className="rounded-2xl border border-white/10 bg-slate-950/60 p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-xs font-semibold text-white line-clamp-1">{d.title}</div>
-                    <span className="text-[11px] text-slate-400">{d.duration_sec}s</span>
-                  </div>
-                  <video
-                    src={`${API_BASE}${d.media_url}`}
-                    controls
-                    className="w-full max-h-52 rounded-xl bg-black object-contain"
-                  />
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-400">
-                      {d.voices_used.length} voices · {d.music_mood.replace(/_/g, " ")}
-                    </span>
-                    {d.queued_to_yt ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Queued to YouTube 2D
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleQueueDrama(d.id)}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-slate-200 transition"
-                      >
-                        <Send className="h-3 w-3" /> Send to YouTube 2D
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-
-              {!state.drama_renders.length && (
-                <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/30 p-8 text-center text-xs text-slate-400">
-                  Click <strong className="text-white">1. Write Character Script</strong> on the left, review the voices, then click <strong className="text-white">2. Create Drama Video</strong>.
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
       {mode === "youtube" && (
         <div className="space-y-4">
           <GeminiQuotaCard
@@ -1194,7 +1042,7 @@ export function AiLabStudio() {
                   <Sparkles className="h-4 w-4 text-amber-400" />
                   1. Script Studio
                 </h2>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <select
                     value={ytLang}
                     onChange={(e) => setYtLang(e.target.value as "english" | "hindi" | "telugu")}
@@ -1203,6 +1051,16 @@ export function AiLabStudio() {
                     <option value="english">English</option>
                     <option value="hindi">Hindi</option>
                     <option value="telugu">Telugu</option>
+                  </select>
+                  <select
+                    value={ytTone}
+                    onChange={(e) => setYtTone(e.target.value as "storytelling" | "satire" | "energetic")}
+                    className="rounded-lg border border-white/10 bg-slate-950 px-2.5 py-1 text-xs text-white"
+                    title="Storytelling tone & hook vibe"
+                  >
+                    <option value="storytelling">Cute Story</option>
+                    <option value="satire">Playful Funny</option>
+                    <option value="energetic">Energetic Hook</option>
                   </select>
                   <input
                     type="number"
@@ -1236,6 +1094,33 @@ export function AiLabStudio() {
                 </button>
               </div>
 
+              {ytStoryOverview && (ytStoryOverview.theme || ytStoryOverview.story_arc) && (
+                <div className="rounded-xl border border-amber-400/20 bg-amber-500/5 p-3 space-y-1.5 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {ytStoryOverview.theme && (
+                      <span className="rounded-full bg-amber-400/15 border border-amber-400/30 px-2.5 py-0.5 font-medium text-amber-200">
+                        {ytStoryOverview.theme}
+                      </span>
+                    )}
+                    {ytStoryOverview.overall_mood && (
+                      <span className="rounded-full bg-pink-500/15 border border-pink-500/30 px-2 py-0.5 text-[10px] text-pink-200">
+                        Mood: {ytStoryOverview.overall_mood.replace(/_/g, " ")}
+                      </span>
+                    )}
+                    {ytStoryOverview.characters && ytStoryOverview.characters.length > 0 && (
+                      <span className="text-[10px] text-slate-300">
+                        Characters: {ytStoryOverview.characters.join(", ")}
+                      </span>
+                    )}
+                  </div>
+                  {ytStoryOverview.story_arc && (
+                    <div className="text-[10px] text-slate-300/90">
+                      <strong className="text-slate-200">Story Arc:</strong> {ytStoryOverview.story_arc}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <textarea
                 rows={6}
                 value={ytScript}
@@ -1268,20 +1153,51 @@ export function AiLabStudio() {
               {ytBeats.length > 0 && (
                 <details className="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-[11px]">
                   <summary className="cursor-pointer font-medium text-sky-300">
-                    Scene Timeline ({ytBeats.length} detected scenes — click to inspect per-scene sync)
+                    Scene Timeline ({ytBeats.length} detected scenes — inspect & edit per-scene sync, characters & emotion)
                   </summary>
-                  <div className="mt-2 max-h-44 overflow-y-auto space-y-1.5 pr-1">
-                    {ytBeats.map((b) => (
-                      <div key={b.beat} className="rounded-lg border border-white/5 bg-slate-900/70 px-2.5 py-1.5">
-                        <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-                          <span>Beat {b.beat}: {b.start_sec.toFixed(1)}s → {b.end_sec.toFixed(1)}s ({(b.end_sec - b.start_sec).toFixed(1)}s)</span>
-                          <span>{b.narration.split(/\s+/).filter(Boolean).length} words</span>
+                  <div className="mt-2 max-h-72 overflow-y-auto space-y-2 pr-1">
+                    {ytBeats.map((b, idx) => {
+                      const wc = b.narration.split(/\s+/).filter(Boolean).length;
+                      return (
+                        <div key={b.beat} className="rounded-lg border border-white/10 bg-slate-900/80 p-2.5 space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono text-slate-400">
+                            <span>
+                              Beat {b.beat}: {b.start_sec.toFixed(1)}s → {b.end_sec.toFixed(1)}s ({(b.end_sec - b.start_sec).toFixed(1)}s)
+                              {b.cut_type ? ` • ${b.cut_type}` : ""}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {b.emotion && (
+                                <span className="rounded-full bg-pink-500/15 border border-pink-500/30 px-2 py-0.5 text-[9px] text-pink-200 font-sans">
+                                  {b.emotion.replace(/_/g, " ")}
+                                </span>
+                              )}
+                              <span className="text-slate-300">
+                                {wc}{b.target_words ? ` / ~${b.target_words}` : ""}w
+                              </span>
+                            </div>
+                          </div>
+                          {b.characters && (
+                            <div className="text-[10px] text-violet-300/90">Characters: {b.characters}</div>
+                          )}
+                          {b.visual_summary && (
+                            <div className="text-[10px] text-emerald-300/90">{b.visual_summary}</div>
+                          )}
+                          <textarea
+                            rows={2}
+                            value={b.narration}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              const nextBeats = ytBeats.map((item, i) =>
+                                i === idx ? { ...item, narration: nextVal } : item
+                              );
+                              setYtBeats(nextBeats);
+                              setYtScript(nextBeats.map((item) => item.narration).filter(Boolean).join("\n\n"));
+                            }}
+                            className="w-full rounded-lg border border-white/10 bg-slate-950/90 px-2 py-1 text-[11px] text-white"
+                          />
                         </div>
-                        {b.visual_summary && (
-                          <div className="text-[10px] text-emerald-300/90 mt-0.5">{b.visual_summary}</div>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </details>
               )}
@@ -1308,10 +1224,36 @@ export function AiLabStudio() {
 
             {/* 2. Voice Studio */}
             <div className="rounded-3xl border border-white/10 bg-slate-900/70 p-5 space-y-4">
-              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                <Mic2 className="h-4 w-4 text-emerald-400" />
-                2. Voice Studio (Adjustable & Playable)
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <Mic2 className="h-4 w-4 text-emerald-400" />
+                  2. Voice Studio (Adjustable & Playable)
+                </h2>
+                <div className="flex flex-wrap gap-1">
+                  {[
+                    { label: "Sweet Cute", rate: 5, pitch: 2, vol: 3, cute: 20 },
+                    { label: "Extra Bubbly", rate: 8, pitch: 4, vol: 4, cute: 30 },
+                    { label: "Soft Cozy", rate: 0, pitch: 0, vol: 2, cute: 10 },
+                    { label: "Natural 1x", rate: 0, pitch: 0, vol: 0, cute: 0 },
+                  ].map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      disabled={ytGeneratingVoice}
+                      onClick={() => {
+                        setYtVoice("gemini:Leda");
+                        setYtRate(p.rate);
+                        setYtPitch(p.pitch);
+                        setYtVolumeDb(p.vol);
+                        setYtCuteness(p.cute);
+                      }}
+                      className="rounded-full border border-pink-400/25 bg-pink-500/10 px-2.5 py-0.5 text-[10px] font-medium text-pink-200 hover:bg-pink-500/20 disabled:opacity-40"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               <div className={`grid grid-cols-1 gap-3 sm:grid-cols-3 ${ytGeneratingVoice ? "opacity-60 pointer-events-none" : ""}`}>
                 <div className="sm:col-span-3">
@@ -1403,7 +1345,25 @@ export function AiLabStudio() {
                       onChange={(e) => setYtAutoFitToVideo(e.target.checked)}
                       className="rounded border-white/20 bg-slate-900 accent-emerald-400"
                     />
-                    Auto-fit voice speed to video length ({ytSourceDuration > 0 ? `${ytSourceDuration.toFixed(0)}s` : `${ytDuration}s`})
+                    Continuous gap-free sync to video length ({ytSourceDuration > 0 ? `${ytSourceDuration.toFixed(0)}s` : `${ytDuration}s`})
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-[11px] text-sky-200 cursor-pointer" title="Uses faster-whisper + VAD to locate exact spoken boundaries">
+                    <input
+                      type="checkbox"
+                      checked={ytUseWhisperSync}
+                      onChange={(e) => setYtUseWhisperSync(e.target.checked)}
+                      className="rounded border-white/20 bg-slate-900 accent-sky-400"
+                    />
+                    Whisper Exact Sync
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-[11px] text-amber-200 cursor-pointer" title="Attaches labeled middle keyframes per chapter so Gemini anchors timestamps visually">
+                    <input
+                      type="checkbox"
+                      checked={ytUseKeyframes}
+                      onChange={(e) => setYtUseKeyframes(e.target.checked)}
+                      className="rounded border-white/20 bg-slate-900 accent-amber-400"
+                    />
+                    Keyframe Anchors
                   </label>
                 </div>
 
@@ -1444,6 +1404,11 @@ export function AiLabStudio() {
                           {ytVoiceMeta.tts_model}
                         </span>
                       )}
+                      {ytVoiceMeta.aligned_to_scenes && (
+                        <span className="rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-0.5 text-[10px] font-medium text-emerald-200">
+                          Continuous Flow{ytVoiceMeta.sync_method ? ` • ${ytVoiceMeta.sync_method}` : ""}{typeof ytVoiceMeta.max_gap_sec === "number" ? ` (max gap ${ytVoiceMeta.max_gap_sec.toFixed(2)}s)` : ""}
+                        </span>
+                      )}
                       {ytVoiceMeta.audio_duration_sec ? (
                         <span className={`rounded-full border px-2 py-0.5 text-[10px] font-mono ${
                           ytSourceDuration > 0 && ytVoiceMeta.audio_duration_sec > ytSourceDuration + 1.5
@@ -1467,7 +1432,170 @@ export function AiLabStudio() {
                       </span>
                     </div>
                   )}
-                  <audio key={ytAudioUrl} controls src={ytAudioUrl} className="w-full h-9" />
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
+                    <label className="inline-flex items-center gap-2 text-[11px] font-medium text-sky-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={ytSyncPlayVideo}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setYtSyncPlayVideo(checked);
+                          if (!checked && ytSyncVideoRef.current) {
+                            ytSyncVideoRef.current.pause();
+                          }
+                        }}
+                        className="rounded border-white/20 bg-slate-900 accent-sky-400"
+                      />
+                      Play video along with voice (muted, live side-by-side — no render)
+                    </label>
+                    {ytSyncPlayVideo && (ytSourceVideoUrl || ytPreviewUrl) && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const aud = ytAudioRef.current;
+                            const vid = ytSyncVideoRef.current;
+                            if (!aud) return;
+                            if (aud.paused) {
+                              if (vid) {
+                                vid.muted = true;
+                                vid.currentTime = aud.currentTime;
+                                void vid.play().catch(() => {});
+                              }
+                              void aud.play().catch(() => {});
+                            } else {
+                              aud.pause();
+                              vid?.pause();
+                            }
+                          }}
+                          className="rounded-lg bg-sky-500/20 border border-sky-400/30 px-2.5 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/30"
+                        >
+                          Play / Pause Sync
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const aud = ytAudioRef.current;
+                            const vid = ytSyncVideoRef.current;
+                            if (aud) aud.currentTime = 0;
+                            if (vid) {
+                              vid.muted = true;
+                              vid.currentTime = 0;
+                              void vid.play().catch(() => {});
+                            }
+                            if (aud) void aud.play().catch(() => {});
+                          }}
+                          className="rounded-lg bg-white/5 border border-white/10 px-2 py-1 text-[10px] text-slate-300 hover:bg-white/10"
+                        >
+                          Restart 0:00
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {ytSyncPlayVideo && (ytSourceVideoUrl || ytPreviewUrl) ? (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-[170px_1fr] items-start pt-1">
+                      <div className="relative overflow-hidden rounded-xl border border-white/10 bg-black flex items-center justify-center">
+                        <video
+                          ref={ytSyncVideoRef}
+                          key={ytSourceVideoUrl || ytPreviewUrl}
+                          src={ytSourceVideoUrl || ytPreviewUrl}
+                          muted
+                          playsInline
+                          preload="auto"
+                          className="w-full max-h-[280px] aspect-[9/16] object-contain bg-black"
+                        />
+                        <span className="pointer-events-none absolute top-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-mono text-sky-300">
+                          LIVE SYNC • {ytLiveTime.toFixed(1)}s
+                        </span>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <audio
+                          ref={ytAudioRef}
+                          key={ytAudioUrl}
+                          controls
+                          src={ytAudioUrl}
+                          onPlay={(e) => {
+                            const vid = ytSyncVideoRef.current;
+                            if (ytSyncPlayVideo && vid) {
+                              vid.muted = true;
+                              vid.currentTime = e.currentTarget.currentTime;
+                              void vid.play().catch(() => {});
+                            }
+                          }}
+                          onPause={() => {
+                            ytSyncVideoRef.current?.pause();
+                          }}
+                          onEnded={() => {
+                            ytSyncVideoRef.current?.pause();
+                          }}
+                          onSeeked={(e) => {
+                            const t = e.currentTarget.currentTime;
+                            setYtLiveTime(t);
+                            const vid = ytSyncVideoRef.current;
+                            if (ytSyncPlayVideo && vid) {
+                              vid.currentTime = t;
+                            }
+                          }}
+                          onTimeUpdate={(e) => {
+                            const t = e.currentTarget.currentTime;
+                            setYtLiveTime(t);
+                            const vid = ytSyncVideoRef.current;
+                            if (ytSyncPlayVideo && vid && !e.currentTarget.paused) {
+                              if (vid.paused && t < (vid.duration || 9999)) {
+                                vid.muted = true;
+                                void vid.play().catch(() => {});
+                              }
+                              if (Math.abs(vid.currentTime - t) > 0.32) {
+                                vid.currentTime = t;
+                              }
+                            }
+                          }}
+                          className="w-full h-9"
+                        />
+
+                        {(() => {
+                          const activeBeat =
+                            ytBeats.find((b) => ytLiveTime >= b.start_sec && ytLiveTime < b.end_sec) ||
+                            ytBeats[ytBeats.length - 1];
+                          if (!activeBeat) {
+                            return (
+                              <div className="rounded-lg border border-white/5 bg-slate-900/70 p-2.5 text-[11px] text-slate-400">
+                                Press play on the voice player — the muted source video on the left plays in lockstep so you can judge timing & feel instantly without rendering.
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="rounded-lg border border-sky-400/20 bg-slate-900/80 p-2.5 space-y-1 text-[11px]">
+                              <div className="flex items-center justify-between text-[10px] font-mono text-sky-300">
+                                <span>
+                                  Chapter {activeBeat.beat} ({activeBeat.start_sec.toFixed(1)}s → {activeBeat.end_sec.toFixed(1)}s)
+                                </span>
+                                {activeBeat.emotion && (
+                                  <span className="rounded-full bg-pink-500/15 border border-pink-500/30 px-2 py-0.5 text-[9px] font-sans text-pink-200">
+                                    {activeBeat.emotion.replace(/_/g, " ")}
+                                  </span>
+                                )}
+                              </div>
+                              {activeBeat.visual_summary && (
+                                <div className="text-[10px] text-emerald-300/90">{activeBeat.visual_summary}</div>
+                              )}
+                              <div className="text-xs text-white leading-relaxed">{activeBeat.narration}</div>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  ) : (
+                    <audio
+                      ref={ytAudioRef}
+                      key={ytAudioUrl}
+                      controls
+                      src={ytAudioUrl}
+                      className="w-full h-9"
+                    />
+                  )}
                 </div>
               )}
             </div>

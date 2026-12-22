@@ -35,10 +35,12 @@ import {
   overlayJob,
   regenerateJobMetadata,
   reopenJob,
+  sendLibraryToJob,
   speedJob,
   stopJob,
   subscribeCtaJob,
   suggestHookJob,
+  uploadLocalToLibrary,
   type GeminiQuotaStatus,
   type Job,
 } from "@/lib/api";
@@ -51,6 +53,7 @@ export default function UploadStudioPage() {
   const [urlText, setUrlText] = React.useState("");
   const [jobs, setJobs] = React.useState<Job[]>([]);
   const [busy, setBusy] = React.useState(false);
+  const [uploadingLocal, setUploadingLocal] = React.useState(false);
   const [busyLabel, setBusyLabel] = React.useState<Record<string, string>>({});
   const actionBusy = Object.keys(busyLabel).find((k) => busyLabel[k]) || null;
 
@@ -93,6 +96,13 @@ export default function UploadStudioPage() {
   const [ytShowProgress, setYtShowProgress] = React.useState(true);
   const [ytIncludeCaps, setYtIncludeCaps] = React.useState(true);
   const [ytIncludeSub, setYtIncludeSub] = React.useState(true);
+  const [ytRate, setYtRate] = React.useState(5);
+  const [ytPitch, setYtPitch] = React.useState(2);
+  const [ytVolumeDb, setYtVolumeDb] = React.useState(3);
+  const [ytCuteness, setYtCuteness] = React.useState(20);
+  const [ytAllowEdgeFallback, setYtAllowEdgeFallback] = React.useState(false);
+  const [ytUseWhisperSync, setYtUseWhisperSync] = React.useState(true);
+  const [igShowCaptions, setIgShowCaptions] = React.useState(false);
   const [scriptsByJob, setScriptsByJob] = React.useState<Record<string, any[]>>({});
   const [scriptMetaByJob, setScriptMetaByJob] = React.useState<Record<string, { duration?: number; music_mood?: string; music_bpm?: number; thumbnail_timestamp?: number; series_context?: string }>>({});
   const [jobTabMap, setJobTabMap] = React.useState<Record<string, "ig" | "youtube_2d">>({});
@@ -266,6 +276,31 @@ export default function UploadStudioPage() {
   const uploadedJobs = tabJobs.filter((j) => j.status === "completed");
   const isYtTab = tab === "youtube_2d";
 
+  const handleLocalUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingLocal(true);
+    try {
+      const item = (await uploadLocalToLibrary(file, isYtTab ? "youtube" : "instagram")) as { id: string; filename?: string };
+      const job = await sendLibraryToJob(item.id, isYtTab);
+      assignJobsToTab([job.id], tab);
+      toast({
+        title: "Local video ready in Studio",
+        description: item.filename || file.name,
+      });
+      await load();
+    } catch (err) {
+      toast({
+        title: "Local upload failed",
+        description: err instanceof Error ? err.message : "Could not upload video",
+        variant: "destructive",
+      });
+    } finally {
+      setUploadingLocal(false);
+    }
+  };
+
   return (
     <div className="w-full space-y-6">
       {/* Header + Separate IG / YouTube Tabs */}
@@ -316,13 +351,26 @@ export default function UploadStudioPage() {
             className="flex-1 rounded-2xl border border-white/10 bg-slate-950/70 p-3 text-xs text-white"
             required
           />
-          <button
-            type="submit"
-            disabled={busy}
-            className="inline-flex items-center justify-center gap-2 rounded-full bg-white px-6 h-10 text-xs font-semibold text-slate-950 hover:bg-slate-200"
-          >
-            <Upload className="h-3.5 w-3.5" /> {busy ? "Starting..." : "Download & Generate"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              disabled={busy || uploadingLocal}
+              className="inline-flex items-center justify-center gap-2 rounded-full bg-white px-6 h-10 text-xs font-semibold text-slate-950 hover:bg-slate-200 disabled:opacity-50"
+            >
+              <Upload className="h-3.5 w-3.5" /> {busy ? "Starting..." : "Download & Generate"}
+            </button>
+            <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-full border border-white/15 bg-white/5 px-5 h-10 text-xs font-semibold text-white hover:bg-white/10">
+              <Upload className="h-3.5 w-3.5 text-sky-400" />
+              {uploadingLocal ? "Uploading..." : "Upload from Local"}
+              <input
+                type="file"
+                accept="video/*"
+                disabled={uploadingLocal || busy}
+                onChange={handleLocalUpload}
+                className="hidden"
+              />
+            </label>
+          </div>
         </form>
       </div>
 
@@ -464,40 +512,64 @@ export default function UploadStudioPage() {
                         <button
                           type="button"
                           disabled={actionBusy === job.id}
-                          onClick={() => runAction(job.id, "IG AI Effects applied", () => aiEditJob(job.id, { vibe: igVibe, generate_thumbnail: true }))}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-purple-500/20 border border-purple-400/30 px-3.5 py-1.5 text-xs font-semibold text-purple-200"
+                          onClick={() =>
+                            runAction(job.id, "IG Effects + Banner + Subscribe applied", () =>
+                              aiEditJob(job.id, {
+                                vibe: igVibe,
+                                generate_thumbnail: true,
+                                hook_text_override: d.banner?.trim() || undefined,
+                                render_hook_banner: true,
+                                subscribe_cta: true,
+                                subscribe_text: d.subscribeText || "Subscribe for more",
+                              })
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-purple-500 to-pink-500 px-4 py-1.5 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-60"
                         >
-                          <Wand2 className="h-3.5 w-3.5" /> 1. Render AI Effects
+                          <Wand2 className="h-3.5 w-3.5" /> 1-Click: AI Effects + Banner + Subscribe
                         </button>
 
-                        <select aria-label="IG Caption Mode" value={igCapMode} onChange={(e) => setIgCapMode(e.target.value)} className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
-                          <option value="romanized">Romanized</option>
-                          <option value="native">Native</option>
-                          <option value="english">English</option>
-                        </select>
-                        <select aria-label="IG Caption Style" value={igCapStyle} onChange={(e) => setIgCapStyle(e.target.value)} className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
-                          <option value="hormozi">Hormozi</option>
-                          <option value="editorial">Editorial</option>
-                          <option value="viral_box">Viral Box</option>
-                          <option value="cyber_glow">Cyber Glow</option>
-                          <option value="neon_pop">Neon Pop</option>
-                        </select>
-                        <button
-                          type="button"
-                          disabled={actionBusy === job.id}
-                          onClick={() => runAction(job.id, "Pro Captions added", () => captionsJob(job.id, { caption_mode: igCapMode, caption_style: igCapStyle }))}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white"
-                        >
-                          <Subtitles className="h-3.5 w-3.5" /> 2. Add Pro Captions
-                        </button>
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={igShowCaptions}
+                            onChange={(e) => setIgShowCaptions(e.target.checked)}
+                          />
+                          Optional Captions
+                        </label>
                       </div>
+
+                      {igShowCaptions && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select aria-label="IG Caption Mode" value={igCapMode} onChange={(e) => setIgCapMode(e.target.value)} className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
+                            <option value="english">English</option>
+                            <option value="romanized">Romanized</option>
+                            <option value="native">Native</option>
+                          </select>
+                          <select aria-label="IG Caption Style" value={igCapStyle} onChange={(e) => setIgCapStyle(e.target.value)} className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
+                            <option value="hormozi">Hormozi</option>
+                            <option value="editorial">Editorial</option>
+                            <option value="viral_box">Viral Box</option>
+                            <option value="cyber_glow">Cyber Glow</option>
+                            <option value="neon_pop">Neon Pop</option>
+                          </select>
+                          <button
+                            type="button"
+                            disabled={actionBusy === job.id}
+                            onClick={() => runAction(job.id, "Pro Captions added", () => captionsJob(job.id, { caption_mode: igCapMode, caption_style: igCapStyle }))}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white"
+                          >
+                            <Subtitles className="h-3.5 w-3.5" /> Add Pro Captions
+                          </button>
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="text"
                           value={d.banner}
                           onChange={(e) => updateDraft({ banner: e.target.value })}
-                          placeholder="Video Banner text..."
+                          placeholder="Video Banner text (auto-generated if empty)..."
                           className="flex-1 min-w-[180px] rounded-full border border-white/10 bg-slate-900 px-3 py-1.5 text-xs text-white"
                         />
                         <button
@@ -510,14 +582,6 @@ export default function UploadStudioPage() {
                         >
                           <Sparkles className="h-3 w-3" /> Suggest Hook
                         </button>
-                        <button
-                          type="button"
-                          disabled={actionBusy === job.id}
-                          onClick={() => runAction(job.id, "Banner applied", () => overlayJob(job.id, { text: d.banner }))}
-                          className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 text-xs text-white"
-                        >
-                          <Type className="h-3 w-3" /> Apply Banner
-                        </button>
                         <input
                           type="text"
                           value={d.subscribeText}
@@ -525,14 +589,6 @@ export default function UploadStudioPage() {
                           placeholder="Subscribe caption..."
                           className="w-44 rounded-full border border-white/10 bg-slate-900 px-3 py-1.5 text-xs text-white"
                         />
-                        <button
-                          type="button"
-                          disabled={actionBusy === job.id}
-                          onClick={() => runAction(job.id, "Subscribe card added", () => subscribeCtaJob(job.id, d.subscribeText))}
-                          className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white"
-                        >
-                          <Bell className="h-3 w-3" /> 3. Add Subscribe
-                        </button>
                       </div>
                     </div>
                   )}
@@ -597,6 +653,12 @@ export default function UploadStudioPage() {
                                 music_mood: sMeta.music_mood || undefined,
                                 music_bpm: sMeta.music_bpm || undefined,
                                 thumbnail_timestamp: sMeta.thumbnail_timestamp || undefined,
+                                rate: ytRate,
+                                pitch: ytPitch,
+                                volume_db: ytVolumeDb,
+                                cuteness: ytCuteness,
+                                allow_edge_fallback: ytAllowEdgeFallback,
+                                use_whisper_sync: ytUseWhisperSync,
                                 custom_beats: beats.length ? beats : undefined,
                               });
                               setBusyLabel((prev) => ({ ...prev, [job.id]: `Updating ${ytLang} Metadata...` }));
@@ -652,7 +714,10 @@ export default function UploadStudioPage() {
                               if (res.suggested_voice_profile) setYtVoice(res.suggested_voice_profile);
                               if (res.hook_headline) updateDraft({ banner: res.hook_headline });
                               void refreshGeminiQuota();
-                              toast({ title: `Loaded ${res.beats?.length || 0} beats (${res.model || "Gemini"})` });
+                              toast({
+                                title: `Loaded ${res.beats?.length || 0} beats (${res.model || "Gemini"})`,
+                                description: res.short_warning || undefined,
+                              });
                             } catch (err) {
                               toast({ title: "Script failed", description: err instanceof Error ? err.message : "Error", variant: "destructive" });
                             } finally {
@@ -751,6 +816,125 @@ export default function UploadStudioPage() {
                         </div>
                       )}
 
+                      <div className="rounded-xl border border-white/10 bg-slate-900/70 p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-purple-200">
+                            Leda Cute Voice & Sync Settings (Lab Matched)
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {[
+                              { label: "Sweet Cute", rate: 5, pitch: 2, vol: 3, cute: 20 },
+                              { label: "Extra Bubbly", rate: 10, pitch: 4, vol: 3.5, cute: 40 },
+                              { label: "Soft Cozy", rate: 0, pitch: 1, vol: 2, cute: 15 },
+                              { label: "Natural 1x", rate: 0, pitch: 0, vol: 0, cute: 0 },
+                            ].map((p) => {
+                              const active = ytRate === p.rate && ytPitch === p.pitch && ytVolumeDb === p.vol && ytCuteness === p.cute;
+                              return (
+                                <button
+                                  key={p.label}
+                                  type="button"
+                                  onClick={() => {
+                                    setYtRate(p.rate);
+                                    setYtPitch(p.pitch);
+                                    setYtVolumeDb(p.vol);
+                                    setYtCuteness(p.cute);
+                                  }}
+                                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition ${
+                                    active
+                                      ? "border-pink-400 bg-pink-500/20 text-pink-200"
+                                      : "border-white/10 bg-slate-950 text-slate-300 hover:border-white/25"
+                                  }`}
+                                >
+                                  {p.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[11px] text-slate-300">
+                          <label className="space-y-1">
+                            <div className="flex justify-between">
+                              <span>Speed</span>
+                              <span className="text-purple-300">{ytRate > 0 ? `+${ytRate}%` : `${ytRate}%`}</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={-20}
+                              max={30}
+                              step={1}
+                              value={ytRate}
+                              onChange={(e) => setYtRate(Number(e.target.value))}
+                              className="w-full accent-purple-500"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <div className="flex justify-between">
+                              <span>Pitch</span>
+                              <span className="text-purple-300">{ytPitch > 0 ? `+${ytPitch} Hz` : `${ytPitch} Hz`}</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={-6}
+                              max={8}
+                              step={1}
+                              value={ytPitch}
+                              onChange={(e) => setYtPitch(Number(e.target.value))}
+                              className="w-full accent-purple-500"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <div className="flex justify-between">
+                              <span>Volume</span>
+                              <span className="text-purple-300">{ytVolumeDb > 0 ? `+${ytVolumeDb} dB` : `${ytVolumeDb} dB`}</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={-6}
+                              max={8}
+                              step={0.5}
+                              value={ytVolumeDb}
+                              onChange={(e) => setYtVolumeDb(Number(e.target.value))}
+                              className="w-full accent-purple-500"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <div className="flex justify-between">
+                              <span>Cuteness</span>
+                              <span className="text-pink-300">{ytCuteness}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={60}
+                              step={5}
+                              value={ytCuteness}
+                              onChange={(e) => setYtCuteness(Number(e.target.value))}
+                              className="w-full accent-pink-500"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-300 pt-0.5">
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={ytUseWhisperSync}
+                              onChange={(e) => setYtUseWhisperSync(e.target.checked)}
+                            />
+                            Whisper Exact Sync (Split & Align)
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer text-amber-200/90">
+                            <input
+                              type="checkbox"
+                              checked={ytAllowEdgeFallback}
+                              onChange={(e) => setYtAllowEdgeFallback(e.target.checked)}
+                            />
+                            Allow Edge TTS Fallback (Off = Strict Gemini Leda)
+                          </label>
+                        </div>
+                      </div>
+
                       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
                         <label className="inline-flex items-center gap-1.5 cursor-pointer">
                           <input type="checkbox" checked={ytShowProgress} onChange={(e) => setYtShowProgress(e.target.checked)} />
@@ -812,7 +996,7 @@ export default function UploadStudioPage() {
                       <button
                         type="button"
                         disabled={Boolean(busyLabel[job.id])}
-                        onClick={() => handleRegenerate(job.id, isYtTab ? ytLang : undefined)}
+                        onClick={() => handleRegenerate(job.id, isYtTab ? ytLang : "english")}
                         className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-[11px] text-white"
                       >
                         <RefreshCw className={`h-3 w-3 ${busyLabel[job.id] ? "animate-spin" : ""}`} />{" "}

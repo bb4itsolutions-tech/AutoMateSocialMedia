@@ -449,7 +449,8 @@ class _PersonSegmenter:
 
                 options = vision.ImageSegmenterOptions(
                     base_options=mp_python.BaseOptions(model_asset_path=str(model_path)),
-                    output_category_mask=True,
+                    output_confidence_masks=True,
+                    output_category_mask=False,
                 )
                 self._seg = vision.ImageSegmenter.create_from_options(options)
                 self._mode = "tasks"
@@ -472,12 +473,13 @@ class _PersonSegmenter:
             rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             res = self._seg.segment(mp_image)
-            if res.category_mask is not None:
-                cat = res.category_mask.numpy_view()
-                # selfie_segmenter: 0 = background, >0 = person
-                m = (cat > 0).astype(np.uint8) * 255
-                kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-                return cv2.morphologyEx(m, cv2.MORPH_CLOSE, kernel)
+            if res.confidence_masks:
+                prob = np.squeeze(res.confidence_masks[0].numpy_view())
+                # selfie_segmenter confidence_masks[0]: 1.0 = person, 0.0 = background
+                m = (prob > 0.62).astype(np.uint8) * 255
+                k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+                m = cv2.morphologyEx(m, cv2.MORPH_OPEN, k_open)
+                return cv2.morphologyEx(m, cv2.MORPH_CLOSE, k_open)
 
         if self._seg is not None and self._mode == "solutions":
             rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
@@ -513,25 +515,25 @@ def _apply_color_grade(frame: np.ndarray, grade: str) -> np.ndarray:
 
     img = frame.astype(np.float32)
     if grade == "teal_orange":
-        # Cool shadows (boost B, reduce R), warm highlights (boost R, slight G)
+        # Subtle cool shadows / warm highlights without heavy color cast
         luma = (0.114 * img[:, :, 0] + 0.587 * img[:, :, 1] + 0.299 * img[:, :, 2]) / 255.0
-        img[:, :, 0] = np.clip(img[:, :, 0] + (1.0 - luma) * 22.0 - luma * 12.0, 0, 255)
-        img[:, :, 2] = np.clip(img[:, :, 2] + luma * 24.0 - (1.0 - luma) * 10.0, 0, 255)
-        img = np.clip((img - 128.0) * 1.08 + 128.0, 0, 255)
+        img[:, :, 0] = np.clip(img[:, :, 0] + (1.0 - luma) * 10.0 - luma * 5.0, 0, 255)
+        img[:, :, 2] = np.clip(img[:, :, 2] + luma * 10.0 - (1.0 - luma) * 4.0, 0, 255)
+        img = np.clip((img - 128.0) * 1.03 + 128.0, 0, 255)
     elif grade == "moody_film":
-        img = np.clip((img - 128.0) * 1.12 + 122.0, 0, 255)
+        img = np.clip((img - 128.0) * 1.05 + 125.0, 0, 255)
         hsv = cv2.cvtColor(img.astype(np.uint8), cv2.COLOR_BGR2HSV).astype(np.float32)
-        hsv[:, :, 1] *= 0.80
+        hsv[:, :, 1] *= 0.92
         return cv2.cvtColor(np.clip(hsv, 0, 255).astype(np.uint8), cv2.COLOR_HSV2BGR)
     elif grade == "vibrant_pop":
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV).astype(np.float32)
-        hsv[:, :, 1] = np.clip(hsv[:, :, 1] * 1.28, 0, 255)
-        hsv[:, :, 2] = np.clip(hsv[:, :, 2] * 1.05, 0, 255)
+        hsv[:, :, 1] = np.clip(hsv[:, :, 1] * 1.10, 0, 255)
+        hsv[:, :, 2] = np.clip(hsv[:, :, 2] * 1.02, 0, 255)
         return cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
     elif grade == "warm_golden":
-        img[:, :, 2] = np.clip(img[:, :, 2] * 1.10 + 6, 0, 255)
-        img[:, :, 1] = np.clip(img[:, :, 1] * 1.04 + 2, 0, 255)
-        img[:, :, 0] = np.clip(img[:, :, 0] * 0.92, 0, 255)
+        img[:, :, 2] = np.clip(img[:, :, 2] * 1.04 + 2, 0, 255)
+        img[:, :, 1] = np.clip(img[:, :, 1] * 1.02 + 1, 0, 255)
+        img[:, :, 0] = np.clip(img[:, :, 0] * 0.97, 0, 255)
 
     return img.astype(np.uint8)
 
@@ -578,6 +580,80 @@ def _apply_camera_transform(
         dtype=np.float32,
     )
     return cv2.warpAffine(frame, mat, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+def _is_single_standing_person(person_mask: np.ndarray) -> bool:
+    """Return True only when a single dominant standing/walking person is detected."""
+    fg = (person_mask > 128).astype(np.uint8)
+    area_ratio = float(fg.mean())
+    if area_ratio < 0.07 or area_ratio > 0.58:
+        return False
+    num_labels, _, stats, _ = cv2.connectedComponentsWithStats(fg)
+    if num_labels <= 1:
+        return False
+    total_fg = int(fg.sum())
+    max_area = int(stats[1:, cv2.CC_STAT_AREA].max())
+    return (max_area / max(1, total_fg)) >= 0.72
+
+
+_BEHIND_TEXT_CACHE: dict[tuple[str, int, int, tuple[int, int, int]], Image.Image] = {}
+
+
+def _apply_text_behind(
+    frame: np.ndarray,
+    person_mask: np.ndarray,
+    text: str,
+    color_bgr: tuple[int, int, int] = (95, 95, 255),
+    intensity: float = 0.85,
+    progress: float = 0.5,
+) -> np.ndarray:
+    """Render bold background typography behind a single detected person."""
+    if not _is_single_standing_person(person_mask):
+        return frame
+    clean = (text or "VIBE").strip().upper()[:14]
+    if not clean:
+        return frame
+    h, w = frame.shape[:2]
+    fade = 1.0
+    if progress < 0.12:
+        fade = max(0.1, progress / 0.12)
+    elif progress > 0.88:
+        fade = max(0.1, (1.0 - progress) / 0.12)
+
+    rgb_color = (int(color_bgr[2]), int(color_bgr[1]), int(color_bgr[0]))
+    cache_key = (clean, w, h, rgb_color)
+    txt_layer = _BEHIND_TEXT_CACHE.get(cache_key)
+    if txt_layer is None:
+        layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(layer)
+        fs = max(48, int(w * 0.24))
+        while fs > 28:
+            fnt = _load_caption_font(fs, needs_indic=False, weight="bold")
+            bb = draw.textbbox((0, 0), clean, font=fnt)
+            if (bb[2] - bb[0]) <= int(w * 0.88):
+                break
+            fs -= 4
+        fnt = _load_caption_font(fs, needs_indic=False, weight="bold")
+        bb = draw.textbbox((0, 0), clean, font=fnt)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        tx = (w - tw) // 2 - bb[0]
+        ty = max(int(h * 0.16), int(h * 0.28) - th // 2) - bb[1]
+        draw.text((tx, ty), clean, font=fnt, fill=(*rgb_color, 235))
+        if len(_BEHIND_TEXT_CACHE) > 16:
+            _BEHIND_TEXT_CACHE.clear()
+        _BEHIND_TEXT_CACHE[cache_key] = layer
+        txt_layer = layer
+
+    alpha_scale = max(0.15, min(0.95, intensity)) * fade
+    overlay_rgba = np.array(txt_layer).astype(np.float32)
+    text_rgb = overlay_rgba[:, :, :3][:, :, ::-1]  # RGB -> BGR
+    text_a = (overlay_rgba[:, :, 3:4] / 255.0) * alpha_scale
+
+    # Background with text, then restore person foreground cleanly on top
+    fg_alpha = cv2.GaussianBlur((person_mask > 128).astype(np.float32), (0, 0), sigmaX=2.2)[:, :, None]
+    visible_text_a = text_a * (1.0 - fg_alpha)
+    out = frame.astype(np.float32) * (1.0 - visible_text_a) + text_rgb * visible_text_a
+    return np.clip(out, 0, 255).astype(np.uint8)
 
 
 def _apply_scribble_outline(
@@ -787,59 +863,129 @@ def _apply_scatter_brain(
     return out
 
 
+_EMOJI_FONT_PATHS = (
+    "C:/Windows/Fonts/seguiemj.ttf",
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+)
+_BANNER_IMG_CACHE: dict[tuple[str, int, int], Image.Image] = {}
+
+
+def _is_emoji_char(ch: str) -> bool:
+    cp = ord(ch)
+    return (
+        cp >= 0x1F000
+        or (0x2600 <= cp <= 0x27BF)
+        or (0x2300 <= cp <= 0x23FF)
+        or cp in (0x200D, 0xFE0F)
+    )
+
+
+def _split_emoji_runs(text: str) -> list[tuple[bool, str]]:
+    runs: list[tuple[bool, str]] = []
+    for ch in text:
+        is_em = _is_emoji_char(ch)
+        if runs and runs[-1][0] == is_em:
+            runs[-1] = (is_em, runs[-1][1] + ch)
+        else:
+            runs.append((is_em, ch))
+    return runs
+
+
+def _load_emoji_font(size: int) -> Optional[ImageFont.FreeTypeFont]:
+    for fp in _EMOJI_FONT_PATHS:
+        if Path(fp).is_file():
+            try:
+                return ImageFont.truetype(fp, size)
+            except Exception:
+                continue
+    return None
+
+
 def _draw_hook_banner(frame: np.ndarray, text: str, t_sec: float) -> np.ndarray:
-    """Render an eye-catching animated 0.0-3.2s top Hook Banner in the Shorts safe zone."""
+    """Render an eye-catching top Hook Banner across the entire video in the Shorts safe zone."""
     clean = (text or "").strip()
-    if not clean or t_sec > 3.2:
+    if not clean:
         return frame
     h, w = frame.shape[:2]
     alpha_mul = 1.0
     if t_sec < 0.25:
         alpha_mul = max(0.15, t_sec / 0.25)
-    elif t_sec > 2.8:
-        alpha_mul = max(0.0, (3.2 - t_sec) / 0.4)
     if alpha_mul <= 0.02:
         return frame
 
-    needs_indic = any(ord(c) > 127 for c in clean)
-    ss = 2
-    font_size = max(16, int(w * 0.044))
-    dummy = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
-    while font_size > 12:
-        f_t = _load_caption_font(font_size, needs_indic=needs_indic, weight="bold")
-        bb = dummy.textbbox((0, 0), clean, font=f_t)
-        if (bb[2] - bb[0]) <= int(w * 0.80):
-            break
-        font_size -= 1
+    cache_key = (clean, w, h)
+    base_banner = _BANNER_IMG_CACHE.get(cache_key)
+    if base_banner is None:
+        needs_indic = any(0x0900 <= ord(c) <= 0x0D7F for c in clean)
+        ss = 2
+        runs = _split_emoji_runs(clean)
+        font_size = max(16, int(w * 0.044))
+        dummy = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
 
-    hi_font = _load_caption_font(font_size * ss, needs_indic=needs_indic, weight="bold")
-    bb = dummy.textbbox((0, 0), clean, font=hi_font)
-    tw, th = bb[2] - bb[0], bb[3] - bb[1]
-    pad_x, pad_y = int(18 * ss), int(11 * ss)
-    cw, ch = tw + pad_x * 2, th + pad_y * 2
+        def _measure_runs(sz: int) -> tuple[int, int, Any, Any, list[tuple[bool, str, int, int, int, int]]]:
+            tf = _load_caption_font(sz, needs_indic=needs_indic, weight="bold")
+            ef = _load_emoji_font(sz) or tf
+            cur_x = 0
+            min_y, max_y = 0, 0
+            measured: list[tuple[bool, str, int, int, int, int]] = []
+            for is_em, chunk in runs:
+                fnt = ef if is_em else tf
+                bb = dummy.textbbox((0, 0), chunk, font=fnt)
+                cw_r = max(1, bb[2] - bb[0])
+                measured.append((is_em, chunk, cur_x, bb[0], bb[1], bb[3]))
+                min_y = min(min_y, bb[1])
+                max_y = max(max_y, bb[3])
+                adv = dummy.textlength(chunk, font=fnt) if hasattr(dummy, "textlength") else cw_r
+                cur_x += int(round(adv))
+            return max(1, cur_x), max(1, max_y - min_y), min_y, (tf, ef), measured
 
-    canvas = Image.new("RGBA", (cw + 20, ch + 20), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(canvas)
-    bg_a = int(220 * alpha_mul)
-    bd_a = int(245 * alpha_mul)
-    tx_a = int(255 * alpha_mul)
-    draw.rounded_rectangle([12, 14, 12 + cw, 14 + ch], radius=int(14 * ss), fill=(0, 0, 0, int(130 * alpha_mul)))
-    draw.rounded_rectangle(
-        [10, 10, 10 + cw, 10 + ch],
-        radius=int(14 * ss),
-        fill=(15, 23, 42, bg_a),
-        outline=(250, 204, 21, bd_a),
-        width=max(2, ss + 1),
-    )
-    tx = 10 + pad_x - bb[0]
-    ty = 10 + pad_y - bb[1]
-    draw.text((tx, ty), clean, font=hi_font, fill=(255, 255, 255, tx_a))
+        while font_size > 12:
+            tw_1x, _, _, _, _ = _measure_runs(font_size)
+            if tw_1x <= int(w * 0.80):
+                break
+            font_size -= 1
 
-    banner_1x = canvas.resize((canvas.width // ss, canvas.height // ss), resample=Image.Resampling.LANCZOS)
+        tw, th, min_y, (hi_font, hi_emoji), measured = _measure_runs(font_size * ss)
+        pad_x, pad_y = int(18 * ss), int(11 * ss)
+        cw, ch = tw + pad_x * 2, th + pad_y * 2
+
+        canvas = Image.new("RGBA", (cw + 20, ch + 20), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(canvas)
+        draw.rounded_rectangle([12, 14, 12 + cw, 14 + ch], radius=int(14 * ss), fill=(0, 0, 0, 130))
+        draw.rounded_rectangle(
+            [10, 10, 10 + cw, 10 + ch],
+            radius=int(14 * ss),
+            fill=(15, 23, 42, 220),
+            outline=(250, 204, 21, 245),
+            width=max(2, ss + 1),
+        )
+        base_x = 10 + pad_x
+        base_y = 10 + pad_y - min_y
+        for is_em, chunk, rx, bx0, _, _ in measured:
+            if is_em and hi_emoji is not hi_font:
+                try:
+                    draw.text((base_x + rx - bx0, base_y), chunk, font=hi_emoji, embedded_color=True)
+                except TypeError:
+                    draw.text((base_x + rx - bx0, base_y), chunk, font=hi_emoji, fill=(255, 255, 255, 255))
+            else:
+                draw.text((base_x + rx - bx0, base_y), chunk, font=hi_font, fill=(255, 255, 255, 255))
+
+        base_banner = canvas.resize((canvas.width // ss, canvas.height // ss), resample=Image.Resampling.LANCZOS)
+        if len(_BANNER_IMG_CACHE) > 24:
+            _BANNER_IMG_CACHE.clear()
+        _BANNER_IMG_CACHE[cache_key] = base_banner
+
+    banner_1x = base_banner
+    if alpha_mul < 0.99:
+        banner_1x = base_banner.copy()
+        r, g, b, a = banner_1x.split()
+        a = a.point(lambda p: int(p * alpha_mul))
+        banner_1x = Image.merge("RGBA", (r, g, b, a))
+
     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     img = Image.fromarray(rgb).convert("RGBA")
     px = max(8, (w - banner_1x.width) // 2)
-    py = max(12, int(h * 0.11))
+    py = max(12, int(h * 0.055))
     img.alpha_composite(banner_1x, dest=(px, py))
     return cv2.cvtColor(np.array(img.convert("RGB")), cv2.COLOR_RGB2BGR)
 
@@ -904,6 +1050,110 @@ def _draw_neon_doodle(
     return out
 
 
+def _probe_audio_duration(input_path: str) -> Optional[float]:
+    """Return source audio stream duration in seconds, or None if video has no audio stream."""
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        return None
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=duration:format=duration",
+                "-of",
+                "default=nw=1:nk=1",
+                input_path,
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            **no_window_kwargs(),
+        )
+        if proc.returncode != 0:
+            return None
+        for ln in (proc.stdout or "").splitlines():
+            txt = ln.strip()
+            if txt and txt.lower() != "n/a":
+                val = float(txt)
+                if val > 0.1:
+                    return val
+    except Exception:
+        return None
+    return None
+
+
+def _build_extended_audio_file(
+    ffmpeg_bin: str,
+    input_path: str,
+    target_duration: float,
+    tmp_dir: Path,
+) -> Optional[str]:
+    """Seamlessly extend source music via crossfaded tail loop so freeze-inserts increase video length
+    without silence or stutter."""
+    audio_dur = _probe_audio_duration(input_path)
+    if audio_dur is None:
+        return None
+    if audio_dur >= target_duration - 0.05:
+        return None
+
+    extra = target_duration - audio_dur
+    xfade = min(0.65, max(0.22, audio_dur * 0.16))
+    slice_len = min(audio_dur * 0.65, max(extra + xfade + 0.6, 3.0))
+    slice_start = max(0.0, audio_dur - slice_len)
+    fade_d = min(0.45, max(0.20, target_duration * 0.05))
+    fade_start = max(0.0, target_duration - fade_d)
+
+    out_wav = str(tmp_dir / "extended_audio.m4a")
+    # Original track plays uninterrupted from 0..audio_dur, then crossfades smoothly into looped tail
+    filter_complex = (
+        f"[0:a]atrim=0:{audio_dur:.3f},asetpts=PTS-STARTPTS[orig];"
+        f"[0:a]atrim=start={slice_start:.3f}:end={audio_dur:.3f},asetpts=PTS-STARTPTS,"
+        f"aloop=loop=4:size=2097152[tail];"
+        f"[orig][tail]acrossfade=d={xfade:.3f}:c1=tri:c2=tri,"
+        f"atrim=0:{target_duration:.3f},asetpts=PTS-STARTPTS,"
+        f"afade=t=out:st={fade_start:.3f}:d={fade_d:.3f}[aout]"
+    )
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-loglevel",
+        "error",
+        "-i",
+        input_path,
+        "-filter_complex",
+        filter_complex,
+        "-map",
+        "[aout]",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        out_wav,
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=25,
+            check=False,
+            **no_window_kwargs(),
+        )
+        if proc.returncode == 0 and Path(out_wav).is_file() and Path(out_wav).stat().st_size > 1024:
+            return out_wav
+        logger.warning("Seamless audio extension fallback: %s", (proc.stderr or b"").decode("utf-8", errors="replace")[-250:])
+    except Exception as exc:
+        logger.warning("Seamless audio extension error: %s", exc)
+    return None
+
+
 def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> str:
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
@@ -928,7 +1178,26 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
         w = orig_w // 2 * 2
         h = orig_h // 2 * 2
 
+    freeze_inserts: list[dict[str, Any]] = sorted(
+        [
+            fi
+            for fi in (edl.get("freeze_inserts") or [])
+            if isinstance(fi, dict) and float(fi.get("duration_sec", 0.0)) >= 0.4
+        ],
+        key=lambda fi: float(fi.get("at_sec", 0.0)),
+    )
+    extra_freeze_sec = sum(float(fi.get("duration_sec", 0.0)) for fi in freeze_inserts)
+    total_output_duration = duration_sec + extra_freeze_sec
+
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    audio_tmp_dir = Path(tempfile.mkdtemp(prefix="fx_audio_"))
+    extended_audio_path: Optional[str] = None
+    if extra_freeze_sec > 0.1:
+        extended_audio_path = _build_extended_audio_file(
+            ffmpeg_bin, input_path, total_output_duration + 0.05, audio_tmp_dir
+        )
+    audio_src = extended_audio_path or input_path
+
     cmd = [
         ffmpeg_bin,
         "-y",
@@ -945,7 +1214,7 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
         "-i",
         "-",
         "-i",
-        input_path,
+        audio_src,
         "-map",
         "0:v:0",
         "-map",
@@ -986,8 +1255,20 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
     color_grade = str(edl.get("color_grade", "none"))
     segmenter = _PersonSegmenter()
     clone_buffer: list[tuple[np.ndarray, np.ndarray]] = []
+    fired_freezes: set[int] = set()
 
-    frame_idx = 0
+    depth_renderer = None
+    depth_lyrics_cfg = edl.get("depth_lyrics")
+    if isinstance(depth_lyrics_cfg, dict) and depth_lyrics_cfg.get("cues"):
+        from app.services.ig_techniques.depth_lyrics_tunnel import build_depth_lyrics_renderer
+
+        dl_eff = dict(depth_lyrics_cfg)
+        if edl.get("mirror_horizontal"):
+            dl_eff["vanishing_x"] = round(1.0 - float(dl_eff.get("vanishing_x", 0.50)), 3)
+        depth_renderer = build_depth_lyrics_renderer(w, h, dl_eff)
+
+    src_frame_idx = 0
+    out_frame_idx = 0
     try:
         while True:
             ret, frame = cap.read()
@@ -996,20 +1277,62 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
             if frame.shape[1] != w or frame.shape[0] != h:
                 frame = cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
 
-            t = frame_idx / fps
-            active = [s for s in segments if float(s["start"]) <= t <= float(s["end"])]
+            t_src = src_frame_idx / fps
+            t_out = out_frame_idx / fps
+            active = [s for s in segments if float(s["start"]) <= t_src <= float(s["end"])]
 
             # 1. Color grade + subtle cinematic vignette when graded
             frame = _apply_color_grade(frame, color_grade)
             if color_grade in {"teal_orange", "moody_film"}:
-                frame = _apply_vignette(frame, 0.35)
+                frame = _apply_vignette(frame, 0.15)
+
+            if edl.get("mirror_horizontal"):
+                frame = cv2.flip(frame, 1)
+
+            # 1b. Check if a Freeze-Insert technique triggers at this exact source timestamp
+            triggered_fi: Optional[tuple[int, dict[str, Any]]] = None
+            for fi_idx, fi in enumerate(freeze_inserts):
+                if fi_idx not in fired_freezes and t_src >= float(fi.get("at_sec", 0.0)):
+                    triggered_fi = (fi_idx, fi)
+                    break
+
+            if triggered_fi is not None:
+                fi_idx, fi = triggered_fi
+                fired_freezes.add(fi_idx)
+                tech_id = str(fi.get("technique") or "scrapbook_freeze")
+                freeze_frames = max(1, int(round(float(fi.get("duration_sec", 2.4)) * fps)))
+                if tech_id == "scrapbook_freeze":
+                    from app.services.ig_techniques.scrapbook_freeze import build_scrapbook_freeze_renderer
+
+                    fi_eff = dict(fi)
+                    if edl.get("mirror_horizontal"):
+                        fi_eff["badge_side"] = "left" if fi_eff.get("badge_side") == "right" else "right"
+                        fi_eff["badge_x_norm"] = round(1.0 - float(fi_eff.get("badge_x_norm", 0.74)), 3)
+                    frozen_mask = segmenter.mask(frame)
+                    renderer = build_scrapbook_freeze_renderer(frame, frozen_mask, fi_eff)
+                    assert proc.stdin is not None
+                    broken = False
+                    for k in range(freeze_frames):
+                        prog_f = k / max(1, freeze_frames - 1)
+                        fr_out = renderer.render_frame(prog_f, out_frame_idx)
+                        if not fr_out.flags["C_CONTIGUOUS"]:
+                            fr_out = np.ascontiguousarray(fr_out)
+                        try:
+                            proc.stdin.write(fr_out.tobytes())
+                        except BrokenPipeError:
+                            broken = True
+                            break
+                        out_frame_idx += 1
+                    if broken:
+                        break
+                    t_out = out_frame_idx / fps
 
             # 2. Camera motion (zoom + shake)
             zoom = 1.0
             dx, dy = 0, 0
             for s in active:
                 eff = s["effect"]
-                prog = (t - float(s["start"])) / max(0.01, float(s["end"]) - float(s["start"]))
+                prog = (t_src - float(s["start"])) / max(0.01, float(s["end"]) - float(s["start"]))
                 inten = float(s.get("intensity", 0.7))
                 if eff == "zoom_in":
                     zoom = max(zoom, 1.0 + 0.16 * inten * prog)
@@ -1018,26 +1341,44 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
                 elif eff == "punch_in":
                     zoom = max(zoom, 1.0 + 0.18 * inten * math.sin(prog * math.pi))
                 elif eff == "shake":
-                    dx += int(math.sin(frame_idx * 1.9) * 10 * inten)
-                    dy += int(math.cos(frame_idx * 2.3) * 10 * inten)
-
-            if edl.get("mirror_horizontal"):
-                frame = cv2.flip(frame, 1)
+                    dx += int(math.sin(out_frame_idx * 1.9) * 10 * inten)
+                    dy += int(math.cos(out_frame_idx * 2.3) * 10 * inten)
 
             frame = _apply_camera_transform(frame, zoom, dx, dy)
 
-            # 3. Person segmentation if needed
-            needs_mask = any(
-                s["effect"] in {"scribble_outline", "clone_echo", "subject_glow", "clone_slide", "split_swap"}
+            # 3. Person segmentation if needed (only segment for depth lyrics while words are active)
+            # Called every frame so the renderer can follow the camera.
+            depth_active_now = depth_renderer is not None
+            needs_mask = depth_active_now or any(
+                s["effect"] in {"scribble_outline", "clone_echo", "subject_glow", "clone_slide", "split_swap", "text_behind"}
                 for s in active
             )
             person_mask = segmenter.mask(frame) if needs_mask else None
+
+            # 3a. Technique #2: 3D Depth-Tunnel Spatial Lyrics (recedes behind foreground subject)
+            if depth_renderer is not None and depth_active_now:
+                frame = depth_renderer.render_frame(frame, t_src, person_mask)
+
+            # 3b. Text behind single standing/walking person (deepest layer)
+            if person_mask is not None:
+                for s in active:
+                    if s["effect"] == "text_behind":
+                        prog = (t_src - float(s["start"])) / max(0.01, float(s["end"]) - float(s["start"]))
+                        c_bgr = _hex_to_bgr(s.get("color", "#FF5E5E"), (94, 94, 255))
+                        frame = _apply_text_behind(
+                            frame,
+                            person_mask,
+                            str(s.get("text") or edl.get("behind_text") or "VIBE"),
+                            c_bgr,
+                            float(s.get("intensity", 0.85)),
+                            prog,
+                        )
 
             # 4. Subject Outglow (layered beneath clones/outline)
             if person_mask is not None:
                 for s in active:
                     if s["effect"] == "subject_glow":
-                        prog = (t - float(s["start"])) / max(0.01, float(s["end"]) - float(s["start"]))
+                        prog = (t_src - float(s["start"])) / max(0.01, float(s["end"]) - float(s["start"]))
                         c_bgr = _hex_to_bgr(s.get("color", "#A855F7"), (247, 85, 168))
                         frame = _apply_subject_glow(
                             frame, person_mask, c_bgr, float(s.get("intensity", 0.85)), prog
@@ -1067,7 +1408,7 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
             if person_mask is not None:
                 for s in active:
                     if s["effect"] == "clone_slide":
-                        prog = (t - float(s["start"])) / max(0.01, float(s["end"]) - float(s["start"]))
+                        prog = (t_src - float(s["start"])) / max(0.01, float(s["end"]) - float(s["start"]))
                         c_bgr = _hex_to_bgr(s.get("color", "#38BDF8"), (248, 189, 56))
                         frame = _apply_clone_slide(
                             frame, person_mask, c_bgr, float(s.get("intensity", 0.85)), prog
@@ -1079,33 +1420,33 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
                     if s["effect"] == "scribble_outline":
                         c_bgr = _hex_to_bgr(s.get("color", "#FFFFFF"))
                         frame = _apply_scribble_outline(
-                            frame, person_mask, frame_idx, c_bgr, float(s.get("intensity", 0.8))
+                            frame, person_mask, out_frame_idx, c_bgr, float(s.get("intensity", 0.8))
                         )
 
             # 6. Stylize & Split-Moves (split_swap / scatter_brain / dither / rgb_split / bloom / crt)
             for s in active:
-                prog = (t - float(s["start"])) / max(0.01, float(s["end"]) - float(s["start"]))
+                prog = (t_src - float(s["start"])) / max(0.01, float(s["end"]) - float(s["start"]))
                 if s["effect"] == "split_swap":
                     frame = _apply_split_swap(frame, person_mask, float(s.get("intensity", 0.8)), prog)
                 elif s["effect"] == "scatter_brain":
-                    frame = _apply_scatter_brain(frame, float(s.get("intensity", 0.75)), frame_idx, prog)
+                    frame = _apply_scatter_brain(frame, float(s.get("intensity", 0.75)), out_frame_idx, prog)
                 elif s["effect"] == "dither":
                     frame = _apply_dither(frame, float(s.get("intensity", 0.7)))
                 elif s["effect"] == "rgb_split":
-                    frame = _apply_rgb_split(frame, float(s.get("intensity", 0.7)), frame_idx)
+                    frame = _apply_rgb_split(frame, float(s.get("intensity", 0.7)), out_frame_idx)
                 elif s["effect"] == "bloom":
                     frame = _apply_bloom(frame, float(s.get("intensity", 0.7)))
                 elif s["effect"] == "crt":
                     frame = _apply_crt(frame, float(s.get("intensity", 0.7)))
 
-            # 7b. Animated 0-3.2s top Hook Banner (when enabled)
+            # 7b. Top Hook Banner across live video (when enabled)
             if edl.get("render_hook_banner") and edl.get("hook_text"):
-                frame = _draw_hook_banner(frame, str(edl["hook_text"]), t)
+                frame = _draw_hook_banner(frame, str(edl["hook_text"]), t_out)
 
             # 7. Animated neon doodles
             for s in active:
                 if s["effect"] == "doodle":
-                    prog = (t - float(s["start"])) / max(0.01, float(s["end"]) - float(s["start"]))
+                    prog = (t_src - float(s["start"])) / max(0.01, float(s["end"]) - float(s["start"]))
                     c_bgr = _hex_to_bgr(s.get("color", "#FF2E93"), (147, 46, 255))
                     frame = _draw_neon_doodle(
                         frame,
@@ -1113,7 +1454,7 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
                         float(s.get("x", 0.78)),
                         float(s.get("y", 0.28)),
                         c_bgr,
-                        frame_idx,
+                        out_frame_idx,
                         prog,
                     )
 
@@ -1121,8 +1462,8 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
             for cap_seg in captions:
                 c_start = float(cap_seg.get("start", 0.0))
                 c_end = float(cap_seg.get("end", 0.0))
-                if c_start <= t <= c_end:
-                    c_prog = (t - c_start) / max(0.05, c_end - c_start)
+                if c_start <= t_src <= c_end:
+                    c_prog = (t_src - c_start) / max(0.05, c_end - c_start)
                     frame = _draw_kinetic_caption(
                         frame,
                         str(cap_seg.get("text", "")),
@@ -1131,11 +1472,11 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
                     )
                     break
 
-            # 9. Subscribe CTA in the final 2.5 seconds
-            if subscribe_cta and duration_sec > 1.0:
-                cta_start = max(0.0, duration_sec - 2.5)
-                if t >= cta_start:
-                    cta_prog = (t - cta_start) / max(0.1, duration_sec - cta_start)
+            # 9. Subscribe CTA in the final 2.5 seconds of the (extended) output timeline
+            if subscribe_cta and total_output_duration > 1.0:
+                cta_start = max(0.0, total_output_duration - 2.5)
+                if t_out >= cta_start:
+                    cta_prog = (t_out - cta_start) / max(0.1, total_output_duration - cta_start)
                     frame = _draw_subscribe_cta(frame, subscribe_text, cta_prog)
 
             assert proc.stdin is not None
@@ -1145,7 +1486,8 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
                 proc.stdin.write(frame.tobytes())
             except BrokenPipeError:
                 break
-            frame_idx += 1
+            src_frame_idx += 1
+            out_frame_idx += 1
     finally:
         cap.release()
         segmenter.close()
@@ -1158,10 +1500,11 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
         stderr_tmp.seek(0)
         stderr_text = stderr_tmp.read().decode("utf-8", errors="replace")
         stderr_tmp.close()
+        shutil.rmtree(audio_tmp_dir, ignore_errors=True)
 
-    if returncode != 0 or frame_idx == 0:
+    if returncode != 0 or out_frame_idx == 0:
         err = stderr_text.strip()[-400:]
-        raise RuntimeError(f"FFmpeg encode failed (frames={frame_idx}): {err}")
+        raise RuntimeError(f"FFmpeg encode failed (frames={out_frame_idx}): {err}")
 
     return output_path
 
