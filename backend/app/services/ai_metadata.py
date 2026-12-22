@@ -339,6 +339,12 @@ def _build_metadata_prompt(
             "- `ai_description`: MUST be written 100% in Hindi (Devanagari script) + `#Shorts #HindiShorts`.\n"
             "- `ai_hook_text`: 3 to 5 punchy words in Hindi (Devanagari script).\n"
         )
+    elif narration_language == "english":
+        lang_block = (
+            "\nMANDATORY ENGLISH-ONLY RULES (CRITICAL):\n"
+            "- Write `ai_title`, `ai_description`, `ai_hook_text`, and `ai_tags` 100% in natural English.\n"
+            "- STRICTLY NO Telugu, Hindi, Devanagari, or non-Latin script characters anywhere in the output.\n"
+        )
 
     return (
         "You are a viral YouTube Shorts strategist & creator posting THIS specific video to hook viewers and win subscribers.\n"
@@ -517,6 +523,11 @@ async def generate_metadata(
     pref = (getattr(settings, "METADATA_AI_PROVIDER", "auto") or "auto").strip().lower()
 
     recent_titles = get_recent_channel_titles(limit=30)
+    if narration_lang == "english":
+        recent_titles = [
+            t for t in recent_titles
+            if not _TELUGU_CHAR_RE.search(t) and not _DEVANAGARI_CHAR_RE.search(t)
+        ]
     recent_keys = {normalize_title_key(t) for t in recent_titles if normalize_title_key(t)}
 
     all_providers = ["groq", "openrouter", "grok", "gemini", "ollama"]
@@ -561,6 +572,9 @@ async def generate_metadata(
             desc_no_tags = re.sub(r"#\S+", "", desc).strip()
             if not _DEVANAGARI_CHAR_RE.search(desc_no_tags):
                 return "description must be written completely in Hindi Devanagari script"
+        elif narration_lang == "english":
+            if _TELUGU_CHAR_RE.search(title + desc) or _DEVANAGARI_CHAR_RE.search(title + desc):
+                return "English-only metadata requested — remove all Telugu/Hindi script characters"
         is_bad, reason = _is_weak_or_duplicate_title(title, recent_keys)
         return reason if is_bad else ""
 

@@ -200,12 +200,14 @@ async def suggest_job_hook(
         )
 
     meta = job.job_metadata
+    is_yt_url = "youtube.com" in (job.instagram_url or "").lower() or "youtu.be" in (job.instagram_url or "").lower()
     result = await generate_metadata(
         ig_caption=(meta.ig_caption if meta else "") or "",
         ig_username=(meta.ig_username if meta else "") or "",
         api_key=settings.GEMINI_API_KEY,
         video_path=job.video_path,
         learning_context=build_learning_context(session),
+        narration_language=None if is_yt_url else "english",
     )
     return {"hook_text": result.get("ai_hook_text", result.get("ai_title", ""))}
 

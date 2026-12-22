@@ -1111,13 +1111,28 @@ def _fit_pcm_to_slot(
     return trimmed, 1.0
 
 
+def _git_short_commit() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(_BACKEND_DIR.parent),
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+            **no_window_kwargs(),
+        ).strip()
+    except Exception:
+        return "unknown"
+
+
 def _align_voice_and_captions_to_beats(
     raw_voice_path: Path,
     narrated_beats: list[dict[str, Any]],
     video_dur: float,
     tmp_dir: Path,
     use_whisper_sync: bool = True,
-) -> Optional[tuple[Path, list[dict[str, Any]], float]]:
+) -> Optional[tuple[Path, list[dict[str, Any]], float, list[dict[str, Any]], str]]:
     """Slice single-pass cute TTS audio at natural breath pauses and lock each beat + its captions to its video scene."""
     if not narrated_beats:
         return None
@@ -1143,7 +1158,9 @@ def _align_voice_and_captions_to_beats(
             whisper_cuts = _whisper_chapter_splits(raw_voice_path, narrated_beats, len(pcm), sr)
         if whisper_cuts and len(whisper_cuts) == len(narrated_beats) + 1:
             cuts = whisper_cuts
+            sync_method = "whisper"
         else:
+            sync_method = "rms"
             win = max(1, int(sr * 0.07))
             hop = max(1, int(sr * 0.015))
             global_rms = float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2))) + 1.0
@@ -1170,11 +1187,13 @@ def _align_voice_and_captions_to_beats(
                 cuts.append(best_pos)
             cuts.append(len(pcm))
     else:
+        sync_method = "single"
         cuts.append(len(pcm))
 
     out_samples = int(math.ceil(video_dur * sr))
     canvas = np.zeros(out_samples, dtype=np.int16)
     aligned_words: list[dict[str, Any]] = []
+    timeline_lines: list[dict[str, Any]] = []
     cursor_sample = int(0.18 * sr)
     total_beats = len(narrated_beats)
 
@@ -1200,7 +1219,7 @@ def _align_voice_and_captions_to_beats(
             break
 
         avail_slot_sec = max(0.8, min(video_dur - 0.10, scene_limit) - (place_at / float(sr)) - 0.08)
-        fitted_seg, _ = _fit_pcm_to_slot(raw_seg, sr, avail_slot_sec, tmp_dir, f"sp_{idx}", max_speedup=1.15)
+        fitted_seg, speed_ratio = _fit_pcm_to_slot(raw_seg, sr, avail_slot_sec, tmp_dir, f"sp_{idx}", max_speedup=1.15)
         max_fit = out_samples - place_at
         if len(fitted_seg) > max_fit:
             fitted_seg = fitted_seg[:max_fit]
@@ -1210,6 +1229,15 @@ def _align_voice_and_captions_to_beats(
         canvas[place_at : place_at + len(fitted_seg)] = fitted_seg
         seg_start_s = place_at / float(sr)
         seg_dur_s = len(fitted_seg) / float(sr)
+        timeline_lines.append({
+            "beat": int(beat.get("beat") or (idx + 1)),
+            "scene_start": round(b_start, 3),
+            "scene_end": round(b_end, 3),
+            "voice_start": round(seg_start_s, 3),
+            "voice_end": round(seg_start_s + seg_dur_s, 3),
+            "speed_ratio": round(float(speed_ratio), 3),
+            "text": str(beat.get("narration") or "").strip(),
+        })
         cap_tokens = str(beat.get("caption_text") or beat.get("narration") or "").strip().split()
         if cap_tokens:
             aligned_words.extend(_build_weighted_word_timings(cap_tokens, seg_start_s, max(0.25, seg_dur_s)))
@@ -1218,7 +1246,7 @@ def _align_voice_and_captions_to_beats(
     aligned_wav = tmp_dir / "aligned_voice.wav"
     _write_pcm_wav(canvas.tobytes(), aligned_wav, rate=sr)
     eff_dur = min(video_dur, cursor_sample / float(sr))
-    return aligned_wav, aligned_words, eff_dur
+    return aligned_wav, aligned_words, eff_dur, timeline_lines, sync_method
 
 
 async def render_narrated_video(
@@ -1478,8 +1506,10 @@ async def render_narrated_video(
                 use_whisper_sync,
             )
 
+        timeline_lines: list[dict[str, Any]] = []
+        sync_method = "continuous"
         if aligned_res is not None:
-            raw_voice_path, all_words, eff_dur = aligned_res
+            raw_voice_path, all_words, eff_dur, timeline_lines, sync_method = aligned_res
             tempo = 1.0
             voice_start_pad = 0.0
         else:
@@ -1610,6 +1640,25 @@ async def render_narrated_video(
 
         await asyncio.to_thread(_mux)
 
+    timeline_payload = {
+        "tts_engine": tts_engine,
+        "tts_model": tts_model_used,
+        "voice": used_voice,
+        "language": language,
+        "caption_script": caption_script,
+        "wps": WORDS_PER_SEC_BY_LANG.get(language, 1.35),
+        "prompt_version": "narrator_v1",
+        "git_commit": _git_short_commit(),
+        "sync_method": sync_method,
+        "video_duration_sec": round(video_dur, 3),
+        "voice_duration_sec": round(eff_dur, 3),
+        "lines": timeline_lines,
+        "beats": narrated_beats,
+    }
+    timeline_path = Path(output_path).parent / "timeline.json"
+    with suppress(OSError):
+        timeline_path.write_text(json.dumps(timeline_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
     return {
         "voice": used_voice,
         "tts_engine": tts_engine,
@@ -1626,4 +1675,6 @@ async def render_narrated_video(
         "bgm_track": bgm_path.name if bgm_path else None,
         "voice_duration_sec": round(eff_dur, 2),
         "video_duration_sec": round(video_dur, 2),
+        "timeline_path": str(timeline_path),
+        "sync_method": sync_method,
     }

@@ -99,9 +99,15 @@ export interface ScheduleItem {
 export interface SchedulerStatus {
   config: Record<string, any>;
   youtube_connected: boolean;
+  today_date?: string;
+  tomorrow_date?: string;
   uploads_today: number;
   ig_uploads_today: number;
   yt_uploads_today: number;
+  ig_today_scheduled?: number;
+  yt_today_scheduled?: number;
+  ig_tomorrow_scheduled?: number;
+  yt_tomorrow_scheduled?: number;
   daily_limit: number;
   ig_daily_limit: number;
   yt_daily_limit: number;
@@ -263,7 +269,10 @@ export const getSchedulerStatus = () => request<SchedulerStatus>("/api/library/s
 export const getScheduleQueue = () => request<ScheduleItem[]>("/api/library/schedule");
 export const updateSchedulerConfig = (updates: Record<string, any>) =>
   request("/api/library/schedule/config", { method: "PUT", body: JSON.stringify(updates) });
-export const runSchedulerNow = () => request("/api/library/schedule/run-now", { method: "POST" });
+export const runSchedulerNow = (platform?: string) =>
+  request(`/api/library/schedule/run-now${platform ? `?platform=${encodeURIComponent(platform)}` : ""}`, {
+    method: "POST",
+  });
 export const stopScheduler = (platform?: string) =>
   request("/api/library/schedule/stop", { method: "POST", body: JSON.stringify({ platform: platform || null }) });
 export const sortWaitingParts = (platform: string = "youtube") =>
@@ -271,7 +280,7 @@ export const sortWaitingParts = (platform: string = "youtube") =>
 export const rescheduleItem = (schedId: string, new_publish_at_local: string) =>
   request(`/api/library/schedule/${encodeURIComponent(schedId)}/reschedule`, {
     method: "POST",
-    body: JSON.stringify({ new_publish_at_local }),
+    body: JSON.stringify({ publish_at_local: new_publish_at_local }),
   });
 export const moveScheduledItem = (schedId: string, direction: "up" | "down") =>
   request(`/api/library/schedule/${encodeURIComponent(schedId)}/move`, {
@@ -516,8 +525,28 @@ export const renderYouTubeLabPreview = (payload: {
 
 export const getProviders = () => request<Array<{ provider: string; daily_limit: number; used_today: number }>>("/api/providers");
 export const previewEditLibraryItem = (itemId: string) =>
-  request<{ item_id: string; preview_url: string }>(`/api/library/${encodeURIComponent(itemId)}/preview-edit`, { method: "POST" });
-export const aiEditJob = (jobId: string, payload: { vibe?: string; generate_thumbnail?: boolean; hook_text_override?: string }) =>
+  request<{
+    item_id: string;
+    preview_url: string;
+    technique?: string;
+    palette?: string;
+    badge_text?: string;
+    adds_duration_sec?: number;
+    reason?: string;
+  }>(`/api/library/${encodeURIComponent(itemId)}/preview-edit`, { method: "POST" });
+export const aiEditJob = (
+  jobId: string,
+  payload: {
+    vibe?: string;
+    generate_thumbnail?: boolean;
+    hook_text_override?: string;
+    render_hook_banner?: boolean;
+    subscribe_cta?: boolean;
+    subscribe_text?: string;
+    captions_enabled?: boolean;
+    caption_mode?: string;
+  }
+) =>
   request<Job>(`/api/jobs/${encodeURIComponent(jobId)}/ai-edit`, { method: "POST", body: JSON.stringify(payload) });
 export const captionsJob = (jobId: string, payload: { caption_mode?: string; caption_style?: string }) =>
   request<Job>(`/api/jobs/${encodeURIComponent(jobId)}/captions`, { method: "POST", body: JSON.stringify(payload) });
@@ -639,3 +668,34 @@ export const getGeminiQuota = (clearCooldowns = false) =>
   request<GeminiQuotaStatus>(
     `/api/settings/gemini-quota${clearCooldowns ? "?clear_cooldowns=true" : ""}`
   );
+
+// Lab Self-Improvement Evaluator
+export const getLabEvalVideos = (useCachedBeats = true, runJudge = false) =>
+  request<{
+    videos: Array<{ name: string; stem: string; duration_sec: number; size_mb: number; has_cached_beats: boolean }>;
+    config: Record<string, any>;
+    live_promoted: Record<string, any> | null;
+    estimate: { videos: number; script_calls: number; tts_calls: number; judge_calls: number; total_calls: number; used_today: number; daily_limit: number };
+  }>(`/api/lab/eval/videos?use_cached_beats=${useCachedBeats}&run_judge=${runJudge}`);
+
+export const runLabEval = (payload: {
+  video_names?: string[];
+  run_name?: string;
+  language?: string;
+  caption_script?: string;
+  tone?: string;
+  voice_profile?: string;
+  use_cached_beats?: boolean;
+  run_judge?: boolean;
+  config_override?: Record<string, any>;
+}) => request<any>("/api/lab/eval/run", { method: "POST", body: JSON.stringify(payload) });
+
+export const getLabEvalRuns = () => request<any[]>("/api/lab/eval/runs");
+export const compareLabEvalRuns = (a: string, b: string) =>
+  request<any>(`/api/lab/eval/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`);
+export const rateLabEvalRun = (run_id: string, rating: number, note = "") =>
+  request<any>("/api/lab/eval/rate", { method: "POST", body: JSON.stringify({ run_id, rating, note }) });
+export const promoteLabEvalRun = (run_id: string) =>
+  request<any>("/api/lab/eval/promote", { method: "POST", body: JSON.stringify({ run_id }) });
+export const rollbackLabEval = () =>
+  request<any>("/api/lab/eval/rollback", { method: "POST" });

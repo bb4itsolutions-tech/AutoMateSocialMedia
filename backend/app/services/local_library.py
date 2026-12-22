@@ -186,6 +186,7 @@ def list_library_items(
             seen_videos.add(str(vp.resolve()))
             data.setdefault("uploaded_to_youtube", False)
             data.setdefault("youtube_url", None)
+            data.setdefault("rights", "")
             items.append(data)
         except Exception:
             continue
@@ -332,20 +333,30 @@ def mark_library_item_uploaded(
         data["uploaded_at"] = datetime.now(timezone.utc).isoformat()
         mp.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
-        # Also mark any waiting/failed entry in schedule_queue.json as uploaded_scheduled
+        # Also mark/clean any waiting/failed/blocked entry in schedule_queue.json without creating duplicate uploaded entries
         sched_file = library_dir().parent / "schedule_queue.json"
         if sched_file.is_file():
             try:
                 queue = json.loads(sched_file.read_text(encoding="utf-8"))
+                has_uploaded = any(
+                    q.get("library_item_id") == item_id and q.get("status") == "uploaded_scheduled"
+                    for q in queue
+                )
+                new_queue: list[dict[str, Any]] = []
                 changed = False
                 for q in queue:
                     if q.get("library_item_id") == item_id and q.get("status") != "uploaded_scheduled":
+                        if has_uploaded:
+                            changed = True
+                            continue
                         q["status"] = "uploaded_scheduled"
                         if youtube_url:
                             q["youtube_url"] = youtube_url
+                        has_uploaded = True
                         changed = True
+                    new_queue.append(q)
                 if changed:
-                    sched_file.write_text(json.dumps(queue, indent=2), encoding="utf-8")
+                    sched_file.write_text(json.dumps(new_queue, indent=2), encoding="utf-8")
             except Exception:
                 pass
         return True
@@ -434,6 +445,10 @@ def delete_library_item(item_id: str) -> bool:
     if mp.is_file():
         mp.unlink(missing_ok=True)
         deleted_any = True
+    preview_mp4 = library_dir() / "_previews" / f"preview_{item_id}.mp4"
+    if preview_mp4.is_file():
+        preview_mp4.unlink(missing_ok=True)
+        deleted_any = True
 
     # Remove any non-uploaded entries for this deleted video from schedule_queue.json
     sched_file = library_dir().parent / "schedule_queue.json"
@@ -477,6 +492,7 @@ def save_uploaded_local_file(filename: str, file_obj: Any) -> dict[str, Any]:
         "ig_username": "local",
         "uploaded_to_youtube": False,
         "youtube_url": None,
+        "rights": "",
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     (dest_dir / f"{item_id}.json").write_text(json.dumps(entry, indent=2), encoding="utf-8")
@@ -541,6 +557,7 @@ async def download_ig_url_to_library(
             "part_number": extract_part_number(caption) or extract_part_number(dest_vid.stem),
             "uploaded_to_youtube": False,
             "youtube_url": None,
+            "rights": "",
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
         (dest_dir / f"{item_id}.json").write_text(json.dumps(entry, indent=2), encoding="utf-8")

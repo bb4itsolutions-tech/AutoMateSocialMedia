@@ -102,6 +102,7 @@ export default function UploadStudioPage() {
   const [ytCuteness, setYtCuteness] = React.useState(20);
   const [ytAllowEdgeFallback, setYtAllowEdgeFallback] = React.useState(false);
   const [ytUseWhisperSync, setYtUseWhisperSync] = React.useState(true);
+  const [igShowCaptions, setIgShowCaptions] = React.useState(false);
   const [scriptsByJob, setScriptsByJob] = React.useState<Record<string, any[]>>({});
   const [scriptMetaByJob, setScriptMetaByJob] = React.useState<Record<string, { duration?: number; music_mood?: string; music_bpm?: number; thumbnail_timestamp?: number; series_context?: string }>>({});
   const [jobTabMap, setJobTabMap] = React.useState<Record<string, "ig" | "youtube_2d">>({});
@@ -511,40 +512,64 @@ export default function UploadStudioPage() {
                         <button
                           type="button"
                           disabled={actionBusy === job.id}
-                          onClick={() => runAction(job.id, "IG AI Effects applied", () => aiEditJob(job.id, { vibe: igVibe, generate_thumbnail: true }))}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-purple-500/20 border border-purple-400/30 px-3.5 py-1.5 text-xs font-semibold text-purple-200"
+                          onClick={() =>
+                            runAction(job.id, "IG Effects + Banner + Subscribe applied", () =>
+                              aiEditJob(job.id, {
+                                vibe: igVibe,
+                                generate_thumbnail: true,
+                                hook_text_override: d.banner?.trim() || undefined,
+                                render_hook_banner: true,
+                                subscribe_cta: true,
+                                subscribe_text: d.subscribeText || "Subscribe for more",
+                              })
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-purple-500 to-pink-500 px-4 py-1.5 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-60"
                         >
-                          <Wand2 className="h-3.5 w-3.5" /> 1. Render AI Effects
+                          <Wand2 className="h-3.5 w-3.5" /> 1-Click: AI Effects + Banner + Subscribe
                         </button>
 
-                        <select aria-label="IG Caption Mode" value={igCapMode} onChange={(e) => setIgCapMode(e.target.value)} className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
-                          <option value="romanized">Romanized</option>
-                          <option value="native">Native</option>
-                          <option value="english">English</option>
-                        </select>
-                        <select aria-label="IG Caption Style" value={igCapStyle} onChange={(e) => setIgCapStyle(e.target.value)} className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
-                          <option value="hormozi">Hormozi</option>
-                          <option value="editorial">Editorial</option>
-                          <option value="viral_box">Viral Box</option>
-                          <option value="cyber_glow">Cyber Glow</option>
-                          <option value="neon_pop">Neon Pop</option>
-                        </select>
-                        <button
-                          type="button"
-                          disabled={actionBusy === job.id}
-                          onClick={() => runAction(job.id, "Pro Captions added", () => captionsJob(job.id, { caption_mode: igCapMode, caption_style: igCapStyle }))}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white"
-                        >
-                          <Subtitles className="h-3.5 w-3.5" /> 2. Add Pro Captions
-                        </button>
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={igShowCaptions}
+                            onChange={(e) => setIgShowCaptions(e.target.checked)}
+                          />
+                          Optional Captions
+                        </label>
                       </div>
+
+                      {igShowCaptions && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select aria-label="IG Caption Mode" value={igCapMode} onChange={(e) => setIgCapMode(e.target.value)} className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
+                            <option value="english">English</option>
+                            <option value="romanized">Romanized</option>
+                            <option value="native">Native</option>
+                          </select>
+                          <select aria-label="IG Caption Style" value={igCapStyle} onChange={(e) => setIgCapStyle(e.target.value)} className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
+                            <option value="hormozi">Hormozi</option>
+                            <option value="editorial">Editorial</option>
+                            <option value="viral_box">Viral Box</option>
+                            <option value="cyber_glow">Cyber Glow</option>
+                            <option value="neon_pop">Neon Pop</option>
+                          </select>
+                          <button
+                            type="button"
+                            disabled={actionBusy === job.id}
+                            onClick={() => runAction(job.id, "Pro Captions added", () => captionsJob(job.id, { caption_mode: igCapMode, caption_style: igCapStyle }))}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white"
+                          >
+                            <Subtitles className="h-3.5 w-3.5" /> Add Pro Captions
+                          </button>
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="text"
                           value={d.banner}
                           onChange={(e) => updateDraft({ banner: e.target.value })}
-                          placeholder="Video Banner text..."
+                          placeholder="Video Banner text (auto-generated if empty)..."
                           className="flex-1 min-w-[180px] rounded-full border border-white/10 bg-slate-900 px-3 py-1.5 text-xs text-white"
                         />
                         <button
@@ -557,14 +582,6 @@ export default function UploadStudioPage() {
                         >
                           <Sparkles className="h-3 w-3" /> Suggest Hook
                         </button>
-                        <button
-                          type="button"
-                          disabled={actionBusy === job.id}
-                          onClick={() => runAction(job.id, "Banner applied", () => overlayJob(job.id, { text: d.banner }))}
-                          className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 text-xs text-white"
-                        >
-                          <Type className="h-3 w-3" /> Apply Banner
-                        </button>
                         <input
                           type="text"
                           value={d.subscribeText}
@@ -572,14 +589,6 @@ export default function UploadStudioPage() {
                           placeholder="Subscribe caption..."
                           className="w-44 rounded-full border border-white/10 bg-slate-900 px-3 py-1.5 text-xs text-white"
                         />
-                        <button
-                          type="button"
-                          disabled={actionBusy === job.id}
-                          onClick={() => runAction(job.id, "Subscribe card added", () => subscribeCtaJob(job.id, d.subscribeText))}
-                          className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white"
-                        >
-                          <Bell className="h-3 w-3" /> 3. Add Subscribe
-                        </button>
                       </div>
                     </div>
                   )}
@@ -987,7 +996,7 @@ export default function UploadStudioPage() {
                       <button
                         type="button"
                         disabled={Boolean(busyLabel[job.id])}
-                        onClick={() => handleRegenerate(job.id, isYtTab ? ytLang : undefined)}
+                        onClick={() => handleRegenerate(job.id, isYtTab ? ytLang : "english")}
                         className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-[11px] text-white"
                       >
                         <RefreshCw className={`h-3 w-3 ${busyLabel[job.id] ? "animate-spin" : ""}`} />{" "}

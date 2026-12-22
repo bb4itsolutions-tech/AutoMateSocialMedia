@@ -182,6 +182,7 @@ async def send_library_item_to_job(
             api_key=settings.GEMINI_API_KEY,
             video_path=str(dest_vid),
             learning_context=learning_ctx,
+            narration_language=None if item.get("source") == "youtube" else "english",
         )
     meta = Metadata(
         job_id=job_id,
@@ -286,6 +287,7 @@ class SchedulerConfigUpdate(BaseModel):
     ig_per_day: Optional[int] = Field(default=None, ge=1, le=20)
     yt_per_day: Optional[int] = Field(default=None, ge=1, le=20)
     yt_api_daily_units: Optional[int] = Field(default=None, ge=1600, le=200000)
+    schedule_for_tomorrow: Optional[bool] = None
     preupload_extra_on_quota: Optional[bool] = None
     time_slots: Optional[list[str]] = None
     vibe: Optional[str] = None
@@ -299,6 +301,7 @@ class SchedulerConfigUpdate(BaseModel):
     safety_strictness: Optional[str] = None
     ig_target_channel: Optional[str] = None
     ig_mirror_flip: Optional[bool] = None
+    ig_edit_style: Optional[str] = None
     yt_target_channel: Optional[str] = None
     yt_language: Optional[str] = None
     yt_caption_script: Optional[str] = None
@@ -322,11 +325,6 @@ async def schedule_config_update(payload: SchedulerConfigUpdate) -> dict:
         stop_current_processing("youtube")
     if payload.autopilot_enabled is False:
         stop_current_processing()
-    if any(
-        val is not None
-        for val in (payload.per_day, payload.ig_per_day, payload.yt_per_day, payload.time_slots)
-    ):
-        recalculate_pending_schedule_slots()
     if cfg.get("autopilot_enabled"):
         sync_autopilot_library()
         asyncio.create_task(process_due_scheduled_uploads())
@@ -380,18 +378,35 @@ async def upload_library_item_now(item_id: str) -> dict:
     return {"started": True, "sched_id": entry["id"], "item_id": item_id}
 
 
+@router.get("/ig-techniques")
+def get_ig_techniques() -> dict:
+    """List installed IG-only video editing techniques and recent anti-repetition history."""
+    from app.services.ig_techniques import get_recent_ig_techniques, list_ig_techniques
+
+    return {
+        "techniques": list_ig_techniques(),
+        "recent": get_recent_ig_techniques(limit=10),
+    }
+
+
 @router.post("/{item_id}/preview-edit")
 async def create_preview_edit(item_id: str) -> dict:
-    """Render an edited preview MP4 (with current IG Vibe + Mirror settings) for one library video."""
+    """Render an edited preview MP4 (with current IG Vibe + Video-Adaptive Technique + Mirror) for one library video."""
     item = get_library_item(item_id)
     if not item:
         raise HTTPException(status_code=404, detail="Library video not found.")
-    out_path = await preview_edit_library_item(item)
+    res = await preview_edit_library_item(item)
+    out_path = str(res.get("output_path") or "")
     if not Path(out_path).is_file():
         raise HTTPException(status_code=500, detail="Preview render failed.")
     return {
         "item_id": item_id,
         "preview_url": f"/api/library/{item_id}/preview-video",
+        "technique": res.get("technique"),
+        "palette": res.get("palette"),
+        "badge_text": res.get("badge_text"),
+        "adds_duration_sec": res.get("adds_duration_sec"),
+        "reason": res.get("reason"),
     }
 
 
