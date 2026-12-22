@@ -83,24 +83,36 @@ def extract_whisper_lyric_cues(video_path: str, duration: float, max_words: int 
         from app.services.lab_studio import _get_whisper_model
 
         model = _get_whisper_model()
-        segments, _ = model.transcribe(
+        segments, info = model.transcribe(
             video_path,
             word_timestamps=True,
             vad_filter=True,
             beam_size=1,
         )
+        lang = str(getattr(info, "language", "") or "").lower()
+        lang_prob = float(getattr(info, "language_probability", 0.0) or 0.0)
+        if lang != "en" or lang_prob < 0.70:
+            logger.info(
+                "Whisper lyric cues skipped for %s (lang=%s, prob=%.2f)",
+                video_path,
+                lang or "unknown",
+                lang_prob,
+            )
+            return []
         raw_words: list[dict[str, Any]] = []
         end_limit = max(2.5, duration - 1.8)
         for seg in segments:
             if getattr(seg, "no_speech_prob", 0.0) > 0.65:
                 continue
             for w_obj in getattr(seg, "words", None) or []:
+                if float(getattr(w_obj, "probability", 1.0) or 0.0) < 0.35:
+                    continue
                 w_str = _format_lyric_word(getattr(w_obj, "word", ""))
                 t_start = float(getattr(w_obj, "start", 0.0))
                 if not w_str or t_start > end_limit:
                     continue
-                # Skip rapid duplicates < 0.30s apart so the 3D space stays airy & legible
-                if raw_words and (t_start - float(raw_words[-1]["at"])) < 0.32:
+                # Skip rapid duplicates < 0.35s apart so the 3D space stays airy & legible
+                if raw_words and (t_start - float(raw_words[-1]["at"])) < 0.35:
                     continue
                 raw_words.append({"word": w_str, "at": round(t_start, 2)})
                 if len(raw_words) >= max_words:
@@ -326,8 +338,8 @@ class DepthLyricsTunnelRenderer:
         overlap = 0.0
         if cols.size:
             overlap = inner - cols.min() if side < 0 else cols.max() - inner
-        # Never push more than a sliver of the word off the frame.
-        room = (st["home"] if side < 0 else self.w - st["home"]) - 0.92 * half
+        # Keep settled words inside the frame margins when easing aside.
+        room = (st["home"] if side < 0 else self.w - st["home"]) - 1.04 * half
         target = st["home"] + side * float(np.clip(overlap, 0, max(0.0, room)))
         st["sx"] += 0.12 * (target - st["sx"])
 
