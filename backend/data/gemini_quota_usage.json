@@ -1,0 +1,32 @@
+{
+  "date": "2026-12-08",
+  "slots": {
+    "api_1": {
+      "script_calls": 0,
+      "tts_by_model": {
+        "gemini-2.5-flash-preview-tts": 10,
+        "gemini-3.1-flash-tts-preview": 8
+      },
+      "exhausted_models": [
+        "gemini-2.5-flash-preview-tts"
+      ]
+    },
+    "api_2": {
+      "script_calls": 0,
+      "tts_by_model": {
+        "gemini-2.5-flash-preview-tts": 10,
+        "gemini-3.1-flash-tts-preview": 1
+      },
+      "exhausted_models": [
+        "gemini-2.5-flash-preview-tts"
+      ]
+    }
+  },
+  "last_active": {
+    "slot": "api_1",
+    "label": "API 1 (...n2Ug)",
+    "model": "gemini-3.1-flash-tts-preview",
+    "kind": "tts",
+    "at": "2026-12-08T07:33:45.864200+00:00"
+  }
+}

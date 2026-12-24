@@ -1,0 +1,19 @@
+{
+  "version": "baseline_v1",
+  "prompt_version": "narrator_v1",
+  "language": "telugu",
+  "caption_script": "native",
+  "tone": "satire",
+  "voice_profile": "cute_female",
+  "wps": 1.25,
+  "min_scene_sec": 3.5,
+  "speed_min": 0.9,
+  "speed_max": 1.1,
+  "rate": 5,
+  "pitch": 2,
+  "volume_db": 3.0,
+  "cuteness": 20,
+  "use_whisper_sync": true,
+  "allow_edge_fallback": false,
+  "daily_gemini_call_limit": 30
+}

@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "id": "775d5a56ebbf805fe30e",
+  "name": "Kati Fatti - Runway",
+  "duration": 14.958,
+  "bpm": 85.0,
+  "face_size": 0.132,
+  "active": true,
+  "events": [
+    {
+      "at": 0.083,
+      "effect": "pan",
+      "name": "Whip reveal",
+      "span": 0.333,
+      "confidence": 0.69,
+      "direction": 1,
+      "offset": 0.959
+    },
+    {
+      "at": 1.583,
+      "effect": "rise",
+      "name": "Rising cutout",
+      "span": 0.417,
+      "confidence": 0.87,
+      "direction": -1,
+      "offset": 0.157
+    },
+    {
+      "at": 3.25,
+      "effect": "slide",
+      "name": "Side entrance",
+      "span": 0.583,
+      "confidence": 0.87,
+      "direction": 1,
+      "offset": 0.09
+    },
+    {
+      "at": 3.25,
+      "effect": "tilt",
+      "name": "Tilted angle",
+      "span": 1.25,
+      "confidence": 0.8,
+      "direction": 1,
+      "offset": 0.09
+    },
+    {
+      "at": 4.583,
+      "effect": "grow",
+      "name": "Scale entrance",
+      "span": 0.5,
+      "confidence": 0.87,
+      "direction": 1,
+      "offset": 0.013
+    },
+    {
+      "at": 5.963,
+      "effect": "drop",
+      "name": "Falling cutout",
+      "span": 0.52,
+      "confidence": 0.77,
+      "direction": 1,
+      "offset": 0.017
+    },
+    {
+      "at": 7.583,
+      "effect": "wide",
+      "name": "Wide reset",
+      "span": 0.24,
+      "confidence": 0.63,
+      "direction": 1,
+      "offset": 0.193
+    },
+    {
+      "at": 8.583,
+      "effect": "punch",
+      "name": "Detail push",
+      "span": 0.32,
+      "confidence": 0.83,
+      "direction": 1,
+      "offset": 0.227
+    },
+    {
+      "at": 10.208,
+      "effect": "wipe",
+      "name": "White-line wipe",
+      "span": 0.458,
+      "confidence": 0.96,
+      "direction": 1,
+      "offset": 0.012
+    },
+    {
+      "at": 11.213,
+      "effect": "drop",
+      "name": "Falling cutout",
+      "span": 0.52,
+      "confidence": 0.77,
+      "direction": 1,
+      "offset": 0.273
+    },
+    {
+      "at": 12.833,
+      "effect": "wide",
+      "name": "Wide reset",
+      "span": 0.24,
+      "confidence": 0.63,
+      "direction": 1,
+      "offset": 0.207
+    },
+    {
+      "at": 14.417,
+      "effect": "punch",
+      "name": "Detail push",
+      "span": 0.32,
+      "confidence": 0.83,
+      "direction": 1,
+      "offset": 0.037
+    }
+  ]
+}

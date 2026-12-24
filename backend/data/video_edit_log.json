@@ -1,0 +1,2402 @@
+{
+  "jobs": {
+    "sched_8de5a14f-7ab": {
+      "vibe": "minimal",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "doodle",
+        "punch_in",
+        "scribble_outline",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Why am I like this? \ud83d\ude02",
+      "updated_at": "2026-12-02T08:09:54.123654+00:00"
+    },
+    "sched_8149a413-c83": {
+      "vibe": "cinematic",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "doodle",
+        "zoom_out",
+        "scribble_outline"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Self care is the ultimate flex. \u2728",
+      "updated_at": "2026-12-02T08:11:22.597499+00:00"
+    },
+    "sched_9fc164b3-bcf": {
+      "vibe": "cinematic",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "doodle",
+        "scribble_outline",
+        "punch_in",
+        "bloom"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Fixing my hair for you. \u2764\ufe0f",
+      "updated_at": "2026-12-02T08:12:46.692632+00:00"
+    },
+    "sched_28f8b0af-03b": {
+      "vibe": "cinematic",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "doodle",
+        "scribble_outline",
+        "zoom_out",
+        "bloom"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "This smile is for you \u2764\ufe0f",
+      "updated_at": "2026-12-02T08:14:07.366949+00:00"
+    },
+    "sched_6a634c45-159": {
+      "vibe": "cinematic",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "scribble_outline",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "I was just fixing my hair\u2026 then this happened. \ud83d\ude09",
+      "updated_at": "2026-12-02T08:15:39.016544+00:00"
+    },
+    "d8d5500f-b446-4a4d-a7f6-17447cc456d2": {
+      "caption_mode": "native",
+      "hook_text": "\u0c28\u0c3f\u0c1c\u0c2e\u0c48\u0c28 \u0c2a\u0c4d\u0c30\u0c47\u0c2e \u0c35\u0c46\u0c24\u0c41\u0c15\u0c4d\u0c15\u0c41\u0c02\u0c1f\u0c42 \u0c35\u0c38\u0c4d\u0c24\u0c41\u0c02\u0c26\u0c3e?",
+      "narrator_language": "telugu",
+      "narrator_tone": "energetic",
+      "voice_profile": "warm_female",
+      "updated_at": "2026-12-02T12:11:53.346296+00:00"
+    },
+    "sched_247ebfbe-0b7": {
+      "vibe": "minimal",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "doodle",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Stop lying about alone time.",
+      "updated_at": "2026-12-02T12:30:59.810119+00:00"
+    },
+    "112edf5a-9b39-410b-8201-86a84109798d": {
+      "caption_mode": "native",
+      "hook_text": "\u091c\u0940\u0935\u0928\u0c02\u0c32\u0c4b \u0c05\u0c24\u0c4d\u0c2f\u0c02\u0c24 \u0c2e\u0c27\u0c41\u0c30\u0c2e\u0c48\u0c28 \u0c15\u0c4d\u0c37\u0c23\u0c02",
+      "narrator_language": "telugu",
+      "narrator_tone": "storytelling",
+      "voice_profile": "cute_female",
+      "updated_at": "2026-12-02T17:09:39.540290+00:00"
+    },
+    "sched_08d86d4c-307": {
+      "vibe": "cinematic",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out",
+        "doodle"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Good things take time. Do you agree?",
+      "updated_at": "2026-12-03T06:17:57.450524+00:00"
+    },
+    "sched_89ea1dc9-9c7": {
+      "vibe": "cinematic",
+      "color_grade": "moody_film",
+      "effects": [
+        "zoom_in",
+        "doodle",
+        "bloom"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Are you the one? \u2764\ufe0f",
+      "updated_at": "2026-12-03T06:18:54.353329+00:00"
+    },
+    "sched_a927df87-1a5": {
+      "vibe": "minimal",
+      "color_grade": "moody_film",
+      "effects": [
+        "zoom_in",
+        "zoom_out",
+        "doodle"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Good things take time. Do you agree?",
+      "updated_at": "2026-12-03T06:20:04.290751+00:00"
+    },
+    "sched_61917a69-715": {
+      "vibe": "minimal",
+      "color_grade": "moody_film",
+      "effects": [
+        "zoom_in",
+        "doodle",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Nobody tells you this truth \u2728",
+      "updated_at": "2026-12-03T06:21:14.411698+00:00"
+    },
+    "sched_3ceed486-78e": {
+      "vibe": "cinematic",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "doodle",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Good things take time \u2728",
+      "updated_at": "2026-12-03T06:22:29.994040+00:00"
+    },
+    "709b2c85-be1c-4fcb-a5b0-3b97dfd60035": {
+      "caption_mode": "native",
+      "hook_text": "\u0c05\u0c38\u0c32\u0c41 \u0c0f\u0c02 \u0c1c\u0c30\u0c41\u0c17\u0c41\u0c24\u0c41\u0c02\u0c26\u0c4b \u0c1a\u0c42\u0c36\u0c3e\u0c30\u0c3e? \ud83d\ude09",
+      "narrator_language": "telugu",
+      "narrator_tone": "satire",
+      "voice_profile": "cute_female",
+      "updated_at": "2026-12-03T07:21:28.338717+00:00"
+    },
+    "7ebf08c5-e230-48c3-9899-659c5e0586bc": {
+      "caption_mode": "native",
+      "hook_text": "Are you the one? \u2764\ufe0f",
+      "narrator_language": "telugu",
+      "narrator_tone": "satire",
+      "voice_profile": "cute_female",
+      "updated_at": "2026-12-03T07:40:47.288444+00:00"
+    },
+    "sched_93bcd07d-7c0": {
+      "vibe": "cinematic",
+      "color_grade": "moody_film",
+      "effects": [
+        "zoom_in",
+        "doodle",
+        "bloom"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Are you the one? \u2764\ufe0f",
+      "updated_at": "2026-12-03T08:04:37.057363+00:00"
+    },
+    "sched_8b2a31a4-4eb": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "neon_pop",
+      "caption_mode": "romanized",
+      "hook_text": "A beautiful day for you \u2764\ufe0f",
+      "updated_at": "2026-12-03T13:12:17.626328+00:00"
+    },
+    "sched_6228b803-46e": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "The secret to a perfect wink \ud83d\ude09",
+      "updated_at": "2026-12-04T08:41:58.753675+00:00"
+    },
+    "sched_bda8e577-e37": {
+      "vibe": "ai_girl",
+      "color_grade": "vibrant_pop",
+      "effects": [
+        "zoom_in",
+        "zoom_out",
+        "bloom"
+      ],
+      "caption_style": "viral_box",
+      "caption_mode": "romanized",
+      "hook_text": "When nobody knocks first \ud83d\udc40",
+      "updated_at": "2026-12-04T09:41:04.538469+00:00"
+    },
+    "sched_52c8997a-83b": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Did you notice the detail? \u2728",
+      "updated_at": "2026-12-04T09:50:20.111531+00:00"
+    },
+    "sched_9fdd4416-7e4": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c08 \u0c28\u0c35\u0c4d\u0c35\u0c41 \u0c1a\u0c3e\u0c32\u0c41 \u0c15\u0c26\u0c3e! \u2728",
+      "updated_at": "2026-12-04T09:52:23.731112+00:00"
+    },
+    "sched_846f4520-e80": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Can you solve this riddle? \ud83e\udd2b",
+      "updated_at": "2026-12-04T09:58:18.100868+00:00"
+    },
+    "sched_c44c17a1-76d": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Did you catch that wink? \ud83d\ude09",
+      "updated_at": "2026-12-04T10:01:24.312875+00:00"
+    },
+    "sched_7e53c2c4-3e6": {
+      "vibe": "ai_girl",
+      "color_grade": "moody_film",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Stop doing pushups like this",
+      "updated_at": "2026-12-05T00:57:18.177569+00:00"
+    },
+    "sched_df127665-918": {
+      "vibe": "ai_girl",
+      "color_grade": "vibrant_pop",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "The transformation you needed \u2728",
+      "updated_at": "2026-12-05T00:59:12.215034+00:00"
+    },
+    "sched_fe4973fa-431": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c08 \u0c05\u0c02\u0c26\u0c02 \u0c1a\u0c42\u0c36\u0c3e\u0c30\u0c3e!",
+      "updated_at": "2026-12-05T01:02:08.899312+00:00"
+    },
+    "sched_872c5740-342": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "That subtle smile says it all \u2728",
+      "updated_at": "2026-12-05T01:07:06.082920+00:00"
+    },
+    "sched_ba85d5db-8aa": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c2e\u0c28\u0c38\u0c02\u0c24\u0c3e \u0c28\u0c3f\u0c02\u0c21\u0c3f\u0c2a\u0c4b\u0c2f\u0c47 \u0c15\u0c4d\u0c37\u0c23\u0c3e\u0c32\u0c41 \u2764\ufe0f",
+      "updated_at": "2026-12-05T01:13:15.643352+00:00"
+    },
+    "sched_03e55d25-147": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c12\u0c15 \u0c28\u0c3f\u0c2e\u0c3f\u0c37\u0c02\u0c32\u0c4b \u0c28\u0c3e\u0c32\u0c41\u0c17\u0c41 \u0c32\u0c41\u0c15\u0c4d\u0c38\u0c4d! \u2728",
+      "updated_at": "2026-12-05T01:16:00.467855+00:00"
+    },
+    "sched_39f1b85c-614": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "neon_pop",
+      "caption_mode": "romanized",
+      "hook_text": "Single at home? Check this! \ud83d\ude02",
+      "updated_at": "2026-12-05T01:19:29.513452+00:00"
+    },
+    "sched_90b2963a-61e": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Dil Lga Liya \u2764\ufe0f",
+      "updated_at": "2026-12-05T01:22:55.556613+00:00"
+    },
+    "sched_434b3157-806": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "neon_pop",
+      "caption_mode": "romanized",
+      "hook_text": "One beat endless expressions",
+      "updated_at": "2026-12-05T01:28:25.597188+00:00"
+    },
+    "sched_c8ad4f8a-6b3": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "neon_pop",
+      "caption_mode": "romanized",
+      "hook_text": "Weekend vibes only \u2764\ufe0f",
+      "updated_at": "2026-12-05T01:35:55.767041+00:00"
+    },
+    "sched_d36bbab3-c7b": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "neon_pop",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c28\u0c35\u0c4d\u0c35\u0c41 \u0c35\u0c46\u0c28\u0c41\u0c15 \u0c26\u0c3e\u0c17\u0c41\u0c28\u0c4d\u0c28 \u0c28\u0c3f\u0c1c\u0c02 \u2764\ufe0f",
+      "updated_at": "2026-12-05T01:39:04.253040+00:00"
+    },
+    "sched_b4553ca6-4b4": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0926\u093f\u0932 \u0939\u0948 \u0939\u092e\u093e\u0930\u093e \u2764\ufe0f",
+      "updated_at": "2026-12-05T01:41:43.078626+00:00"
+    },
+    "sched_2642f70a-d72": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c28\u0c2e\u0c4d\u0c2e\u0c3f\u0c24\u0c47 \u0c07\u0c32\u0c3e\u0c28\u0c47 \u0c09\u0c02\u0c1f\u0c41\u0c02\u0c26\u0c3f! \ud83d\udc94",
+      "updated_at": "2026-12-05T01:46:27.902534+00:00"
+    },
+    "sched_396912e1-c9e": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "A sudden change \u2764\ufe0f",
+      "updated_at": "2026-12-05T01:49:57.719659+00:00"
+    },
+    "sched_a892df40-5ad": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Loot liya dil \u2764\ufe0f",
+      "updated_at": "2026-12-05T01:52:45.787797+00:00"
+    },
+    "sched_8db664bc-4d3": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Ghar jala hai mera...",
+      "updated_at": "2026-12-05T01:54:39.845475+00:00"
+    },
+    "sched_4b8562d9-1f2": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c06 \u0c2e\u0c42\u0c2e\u0c46\u0c02\u0c1f\u0c4d \u0c2e\u0c30\u0c4d\u0c1a\u0c3f\u0c2a\u0c4b\u0c32\u0c47\u0c28\u0c41! \u2764\ufe0f",
+      "updated_at": "2026-12-05T01:58:07.396725+00:00"
+    },
+    "sched_1185542c-d36": {
+      "vibe": "ai_girl",
+      "color_grade": "vibrant_pop",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Ka lagta hai bata loge?",
+      "updated_at": "2026-12-05T02:01:17.363565+00:00"
+    },
+    "sched_c7a9511e-bea": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Mirror mirror on the wall \u2728",
+      "updated_at": "2026-12-05T02:02:37.313541+00:00"
+    },
+    "sched_fb8d2ed9-10d": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c2a\u0c46\u0c33\u0c4d\u0c32\u0c3f \u0c38\u0c02\u0c26\u0c21\u0c3f \u0cb6\u0cc1\u0cb0\u0cc1! \u2764\ufe0f",
+      "updated_at": "2026-12-05T02:04:12.277459+00:00"
+    },
+    "sched_4c0d5b52-0e4": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Mit chuki hai ummide",
+      "updated_at": "2026-12-05T02:06:16.911069+00:00"
+    },
+    "sched_2e8f817d-188": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Mere dil se yhi dua nikle \u2764\ufe0f\u200d\ud83e\ude79",
+      "updated_at": "2026-12-05T02:08:52.192447+00:00"
+    },
+    "sched_4c65b88c-5cf": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Naino me mahboob ke \ud83e\udd0d",
+      "updated_at": "2026-12-05T02:10:53.895324+00:00"
+    },
+    "sched_c39f15b9-3aa": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0926\u093f\u0932 \u0932\u0917\u093e \u0932\u093f\u092f\u093e \u0924\u0941\u092e\u0938\u0947 \u092a\u094d\u092f\u093e\u0930 \u0915\u0930\u0915\u0947",
+      "updated_at": "2026-12-05T02:14:16.796707+00:00"
+    },
+    "sched_f55e76a8-9d5": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Chala jaunga...",
+      "updated_at": "2026-12-05T02:16:30.214921+00:00"
+    },
+    "sched_900df865-233": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c28\u0c35\u0c4d\u0c35\u0c41 \u0c35\u0c46\u0c28\u0c41\u0c15 \u0c26\u0c3e\u0c17\u0c41\u0c28\u0c4d\u0c28 \u0c30\u0c39\u0c38\u0c4d\u0c2f\u0c02 \u0c07\u0c26\u0c47! \u2764\ufe0f",
+      "updated_at": "2026-12-05T02:18:22.779016+00:00"
+    },
+    "sched_f97cbebb-127": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Mai to tujhe bhul na pau \u2764\ufe0f",
+      "updated_at": "2026-12-05T02:19:43.847235+00:00"
+    },
+    "sched_3bdd2933-4a2": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Dil tod ke hasti ho...",
+      "updated_at": "2026-12-05T02:20:49.733118+00:00"
+    },
+    "sched_d4a6097a-37f": {
+      "vibe": "ai_girl",
+      "color_grade": "moody_film",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Tum sath ho, kya farq hai?",
+      "updated_at": "2026-12-05T02:22:56.748472+00:00"
+    },
+    "sched_a4bdf0e7-355": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c0e\u0c02\u0c24 \u0c05\u0c02\u0c26\u0c2e\u0c48\u0c28 \u0c15\u0c4d\u0c37\u0c23\u0c2e\u0c4b! \u2764\ufe0f",
+      "updated_at": "2026-12-05T02:24:54.179354+00:00"
+    },
+    "sched_04f2b092-e1a": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0938\u091a \u0915\u0939\u0924\u0947 \u0939\u0948 \u0926\u0941\u0928\u093f\u092f\u093e \u0935\u093e\u0932\u0947",
+      "updated_at": "2026-12-05T02:26:26.186889+00:00"
+    },
+    "sched_55950c6e-a6d": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "So jaye jamana.. \u2728",
+      "updated_at": "2026-12-05T02:28:02.375570+00:00"
+    },
+    "sched_96919c8b-62b": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Jannat \u2764\ufe0f",
+      "updated_at": "2026-12-05T02:30:12.824023+00:00"
+    },
+    "sched_b84c7d2e-4b3": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Mere pyar ki kadar hogi...",
+      "updated_at": "2026-12-05T02:31:59.317125+00:00"
+    },
+    "sched_62c8160e-722": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Tumpe marne lge hai ham",
+      "updated_at": "2026-12-05T02:34:10.148333+00:00"
+    },
+    "sched_cdbca541-6c1": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Tu rutha to rooth ke... \u2764\ufe0f",
+      "updated_at": "2026-12-05T02:36:24.623613+00:00"
+    },
+    "sched_6ec9d72d-cf9": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c28\u0c35\u0c4d\u0c35\u0c41 \u0c35\u0c46\u0c28\u0c41\u0c15 \u0c26\u0c3e\u0c17\u0c41\u0c28\u0c4d\u0c28 \u0c05\u0c38\u0c32\u0c41 \u0c15\u0c25! \u2764\ufe0f",
+      "updated_at": "2026-12-05T02:38:36.421006+00:00"
+    },
+    "sched_18675c06-063": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Kya kehna\u2026 dil deewana hai",
+      "updated_at": "2026-12-05T02:43:26.110396+00:00"
+    },
+    "sched_4d9ef453-51f": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Mujhe lakh samjhaya dil ne...",
+      "updated_at": "2026-12-05T02:45:16.983161+00:00"
+    },
+    "sched_42aa4aef-942": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c05\u0c30\u0c4d\u0c25\u0c02 \u0c32\u0c47\u0c28\u0c3f \u0c28\u0c35\u0c4d\u0c35\u0c41\u0c32\u0c41...",
+      "updated_at": "2026-12-05T02:46:54.606535+00:00"
+    },
+    "sched_97227da8-346": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Tujh sang preet lagai sajna",
+      "updated_at": "2026-12-05T02:49:43.515169+00:00"
+    },
+    "sched_dcb70222-916": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Main hasina...",
+      "updated_at": "2026-12-05T02:53:17.360997+00:00"
+    },
+    "sched_43788bf8-176": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c2f\u0c3e\u0c27\u0c47 \u0c07\u0c1f\u0c41 \u0c30\u0c3e\u0c26\u0c41!",
+      "updated_at": "2026-12-05T03:00:03.593832+00:00"
+    },
+    "sched_2cb03e33-233": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Tune dil ke rakibo sang...",
+      "updated_at": "2026-12-05T03:02:41.306630+00:00"
+    },
+    "sched_9cc7fcbd-0a1": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Chahat hi chaahat hai \u2764\ufe0f",
+      "updated_at": "2026-12-05T03:05:12.211723+00:00"
+    },
+    "sched_48eb3038-c83": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Mere dil pe teer",
+      "updated_at": "2026-12-05T03:07:24.669964+00:00"
+    },
+    "sched_b0c72c93-b4c": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Mera yar kya mujhse door hua",
+      "updated_at": "2026-12-05T03:08:54.819126+00:00"
+    },
+    "sched_e1d05b8d-82d": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c28\u0c35\u0c4d\u0c35\u0c41 \u0c35\u0c46\u0c28\u0c41\u0c15 \u0c05\u0c38\u0c32\u0c41 \u0c30\u0c39\u0c38\u0c4d\u0c2f\u0c02!",
+      "updated_at": "2026-12-05T06:03:21.901938+00:00"
+    },
+    "sched_96b33ea6-31f": {
+      "vibe": "ai_girl",
+      "color_grade": "moody_film",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "editorial",
+      "caption_mode": "romanized",
+      "hook_text": "Ab samjh nahi ata..",
+      "updated_at": "2026-12-05T06:06:15.213377+00:00"
+    },
+    "sched_1ac943ad-a5e": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c28\u0c35\u0c4d\u0c35\u0c41\u0c24\u0c4b \u0c2e\u0c28\u0c38\u0c41 \u0c17\u0c46\u0c32\u0c3f\u0c1a\u0c47\u0c38\u0c3f\u0c02\u0c26\u0c3f! \u2764\ufe0f",
+      "updated_at": "2026-12-05T06:10:42.525812+00:00"
+    },
+    "sched_1f427b80-6e5": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Meri aankhein.. \u2764\ufe0f",
+      "updated_at": "2026-12-05T06:14:46.039817+00:00"
+    },
+    "sched_f31f1b56-98d": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Jara dekh mera diwanapan",
+      "updated_at": "2026-12-05T06:19:16.576515+00:00"
+    },
+    "31339998-7fdc-47a6-a1b0-5ddcbf571829": {
+      "caption_mode": "native",
+      "hook_text": "\u0c2a\u0c40\u0c30\u0c3f\u0c2f\u0c21\u0c4d\u0c38\u0c4d \u0c28\u0c4a\u0c2a\u0c4d\u0c2a\u0c3f \u0c35\u0c38\u0c4d\u0c24\u0c47 \u0c0f\u0c02 \u0c1a\u0c47\u0c2f\u0c3e\u0c32\u0c3f",
+      "narrator_language": "telugu",
+      "narrator_tone": "satire",
+      "voice_profile": "cute_female",
+      "updated_at": "2026-12-05T10:51:31.929350+00:00"
+    },
+    "sched_e965034d-ce8": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "This saree look hits different. \u2728",
+      "updated_at": "2026-12-06T01:22:20.905834+00:00"
+    },
+    "sched_9df26d67-4e0": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Did you catch that look? \ud83d\udc40",
+      "updated_at": "2026-12-06T01:33:02.955893+00:00"
+    },
+    "sched_b20e6a80-7e0": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Secret to this golden glow \u2728",
+      "updated_at": "2026-12-06T01:40:34.814388+00:00"
+    },
+    "sched_150e26bf-644": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "The ultimate style reveal \u2728",
+      "updated_at": "2026-12-06T01:43:03.767994+00:00"
+    },
+    "sched_3d0a4be7-3e0": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "This is the new black saree glow \u2728",
+      "updated_at": "2026-12-06T01:44:36.371014+00:00"
+    },
+    "sched_909fd141-e0b": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Nobody tells you this truth \u2728",
+      "updated_at": "2026-12-06T01:46:11.911699+00:00"
+    },
+    "sched_b6feb80a-a8e": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Trusting them was a mistake... \ud83d\udc94",
+      "updated_at": "2026-12-06T01:48:42.922563+00:00"
+    },
+    "sched_02346bb1-4b8": {
+      "vibe": "ai_girl",
+      "color_grade": "vibrant_pop",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Emerald glow hits different \u2728",
+      "updated_at": "2026-12-06T01:50:46.172979+00:00"
+    },
+    "sched_ebdf1d9e-bc8": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "The new AI beauty standard \u2728",
+      "updated_at": "2026-12-06T01:52:14.573056+00:00"
+    },
+    "sched_27d1639b-222": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Emerald glow hits different \u2728",
+      "updated_at": "2026-12-06T01:54:09.372856+00:00"
+    },
+    "sched_29f87596-255": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Kabhi door jana kabhi pass \ud83c\udf38",
+      "updated_at": "2026-12-06T01:58:19.731417+00:00"
+    },
+    "sched_2fa50ae9-01f": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Never lose someone like this \ud83e\udd7a",
+      "updated_at": "2026-12-06T02:00:26.323378+00:00"
+    },
+    "sched_56d09b50-6ec": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Golden hour glow hits different \u2728",
+      "updated_at": "2026-12-06T02:02:32.707082+00:00"
+    },
+    "sched_85fdda52-67e": {
+      "vibe": "ai_girl",
+      "color_grade": "vibrant_pop",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "That smile says everything \ud83c\udf38",
+      "updated_at": "2026-12-06T02:07:39.991320+00:00"
+    },
+    "sched_56c5218b-38b": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "viral_box",
+      "caption_mode": "romanized",
+      "hook_text": "bachpan ke din \ud83e\udd79\u2764\ufe0f",
+      "updated_at": "2026-12-06T02:13:57.416806+00:00"
+    },
+    "sched_56757182-278": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Stop being serious. Smile instead.",
+      "updated_at": "2026-12-06T02:15:57.189491+00:00"
+    },
+    "sched_8545d4f1-1a2": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Nobody tells you how this feels",
+      "updated_at": "2026-12-06T02:20:22.656108+00:00"
+    },
+    "sched_07b58773-836": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "viral_box",
+      "caption_mode": "romanized",
+      "hook_text": "Some friends stay forever \ud83d\udcab",
+      "updated_at": "2026-12-06T02:30:25.674533+00:00"
+    },
+    "sched_07e052b3-cf7": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "One message changes everything \u2764\ufe0f",
+      "updated_at": "2026-12-06T02:33:48.974651+00:00"
+    },
+    "sched_3dcee968-183": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Promise you won't forget? \ud83c\udf38",
+      "updated_at": "2026-12-06T02:37:24.975296+00:00"
+    },
+    "sched_0dca1f63-3dc": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Moments that heal your heart \u2728",
+      "updated_at": "2026-12-06T02:38:56.790567+00:00"
+    },
+    "sched_06890660-bd6": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Expressions on point! \ud83d\ude02\u2764\ufe0f",
+      "updated_at": "2026-12-06T02:39:45.189778+00:00"
+    },
+    "sched_a3eb545e-61a": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "editorial",
+      "caption_mode": "romanized",
+      "hook_text": "Pagal dost ki harkatein \ud83d\ude05",
+      "updated_at": "2026-12-06T02:40:46.611923+00:00"
+    },
+    "sched_a5ab6059-3b2": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "The Order of Self-Love",
+      "updated_at": "2026-12-06T02:41:41.053538+00:00"
+    },
+    "sched_2fc6f5b4-bde": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Chhoti chhoti baatein \u2764\ufe0f",
+      "updated_at": "2026-12-06T02:42:49.283763+00:00"
+    },
+    "sched_990c1a35-54a": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "zoom_out",
+        "bloom"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Tag that one person \u2728",
+      "updated_at": "2026-12-06T02:45:46.310221+00:00"
+    },
+    "sched_71d19204-281": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Dil to bahut bada hai",
+      "updated_at": "2026-12-06T02:47:09.802884+00:00"
+    },
+    "sched_859c65dd-7ef": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "viral_box",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c28\u0c21\u0c15 \u0c2e\u0c3e\u0c30\u0c26\u0c41\u0c32\u0c47 \u0c2e\u0c3e\u0c2f!",
+      "updated_at": "2026-12-06T02:49:12.909732+00:00"
+    },
+    "sched_b128b881-43c": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "viral_box",
+      "caption_mode": "romanized",
+      "hook_text": "Smiling for no reason!",
+      "updated_at": "2026-12-06T02:51:18.366753+00:00"
+    },
+    "sched_dc22e777-223": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Diet starts tomorrow! \ud83c\udf55\ud83d\ude02",
+      "updated_at": "2026-12-06T02:53:38.411677+00:00"
+    },
+    "sched_eb61f956-b93": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Jab mood off ho...",
+      "updated_at": "2026-12-06T02:55:19.173244+00:00"
+    },
+    "sched_91be622c-6cb": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "A sweet little smile \u2764\ufe0f",
+      "updated_at": "2026-12-06T02:56:08.616341+00:00"
+    },
+    "sched_b9bab947-0b1": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Khushi ki zimmedari apni!",
+      "updated_at": "2026-12-06T02:58:09.151507+00:00"
+    },
+    "sched_6374dd6a-6b1": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u092e\u0947\u0930\u0940 \u0939\u0902\u0938\u0940 \u092a\u0930 \u092e\u0924 \u091c\u093e\u0928\u093e \ud83e\udd2b",
+      "updated_at": "2026-12-06T02:58:58.182017+00:00"
+    },
+    "sched_d90cea63-6d1": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Desi elegance hits different \u2764\ufe0f",
+      "updated_at": "2026-12-06T02:59:48.149601+00:00"
+    },
+    "sched_0a10edd7-633": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Did I make you smile today?",
+      "updated_at": "2026-12-06T03:01:02.527662+00:00"
+    },
+    "sched_17780b7b-8ae": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Am I looking beautiful today?",
+      "updated_at": "2026-12-06T03:04:11.403782+00:00"
+    },
+    "sched_e963a802-7db": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Expressions that melt hearts",
+      "updated_at": "2026-12-06T03:06:25.444340+00:00"
+    },
+    "sched_abf57944-257": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Kabhi sweet si smile",
+      "updated_at": "2026-12-06T03:08:24.256497+00:00"
+    },
+    "sched_6db58ec8-ef8": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Good morning sunshine",
+      "updated_at": "2026-12-06T03:09:22.989769+00:00"
+    },
+    "sched_83d07cfb-0b0": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Pehle khud ko samajh lo",
+      "updated_at": "2026-12-06T03:11:11.619415+00:00"
+    },
+    "sched_50b7b376-2a3": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "A smile changes everything \u2764\ufe0f",
+      "updated_at": "2026-12-06T03:12:18.464776+00:00"
+    },
+    "sched_f8beca39-d9a": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Real expressions never lie \u2728",
+      "updated_at": "2026-12-06T03:14:01.705235+00:00"
+    },
+    "sched_4b3292ba-921": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Zra idhar toh aao! \ud83d\ude09",
+      "updated_at": "2026-12-06T03:16:09.346618+00:00"
+    },
+    "sched_f91ca2a7-b8a": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Can I make you smile today?",
+      "updated_at": "2026-12-06T03:17:46.690175+00:00"
+    },
+    "sched_7e10b83c-b9c": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Single hone ka dukh...",
+      "updated_at": "2026-12-06T03:18:57.797806+00:00"
+    },
+    "sched_5509e98c-c74": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Single hone ka fayda! \ud83e\udd2d",
+      "updated_at": "2026-12-06T03:21:38.516758+00:00"
+    },
+    "sched_be502214-70d": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Aapka din kaisa ja raha hai?",
+      "updated_at": "2026-12-06T03:24:03.083657+00:00"
+    },
+    "sched_4e3a324c-2a1": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "viral_box",
+      "caption_mode": "romanized",
+      "hook_text": "A little love for you! \u2764\ufe0f",
+      "updated_at": "2026-12-06T03:25:02.253510+00:00"
+    },
+    "sched_304a8596-227": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Sunshine yellow elegance",
+      "updated_at": "2026-12-06T03:27:06.308858+00:00"
+    },
+    "sched_ecb832bc-402": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Golden hour magic \u2728",
+      "updated_at": "2026-12-06T03:29:10.156370+00:00"
+    },
+    "sched_4c3f2c80-4fa": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0c08 \u0c28\u0c35\u0c4d\u0c35\u0c41\u0c15\u0c3f \u0c2b\u0c3f\u0c26\u0c3e \u0c05\u0c35\u0c4d\u0c35\u0c3e\u0c32\u0c4d\u0c38\u0c3f\u0c02\u0c26\u0c47 \u2728",
+      "updated_at": "2026-12-06T03:31:45.809108+00:00"
+    },
+    "sched_9ba2fe0d-85a": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Elegance in the golden hour \u2728",
+      "updated_at": "2026-12-06T03:35:27.016600+00:00"
+    },
+    "sched_fca42079-20f": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Moments that make you smile",
+      "updated_at": "2026-12-06T03:38:04.936407+00:00"
+    },
+    "sched_6bdabdea-172": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Pick your favourite color \u2728",
+      "updated_at": "2026-12-06T03:40:15.271072+00:00"
+    },
+    "sched_edfc4540-293": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Kaisi lagi ye look?",
+      "updated_at": "2026-12-06T03:42:19.781642+00:00"
+    },
+    "sched_254723db-aff": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Pinterest Perfect Winter Vibe \u2728",
+      "updated_at": "2026-12-06T03:47:08.550415+00:00"
+    },
+    "sched_865baf72-8b2": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Diwali glow hits different \u2728",
+      "updated_at": "2026-12-06T03:47:58.505408+00:00"
+    },
+    "sched_74baf997-442": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Kahin sach me pyaar ho gaya.. \u2764\ufe0f",
+      "updated_at": "2026-12-06T03:48:44.250593+00:00"
+    },
+    "sched_fb789f3c-46a": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Winters just got cozier \u2728",
+      "updated_at": "2026-12-06T03:49:30.914140+00:00"
+    },
+    "sched_0b6146c0-37e": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Chasing festive lights \u2728",
+      "updated_at": "2026-12-06T03:50:19.456524+00:00"
+    },
+    "sched_b32b4247-1fd": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Diwali ready in pink \u2728",
+      "updated_at": "2026-12-06T03:51:26.101481+00:00"
+    },
+    "sched_250ab089-731": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Classy looks hit different \ud83d\udda4\u2728",
+      "updated_at": "2026-12-06T03:52:23.361411+00:00"
+    },
+    "sched_348c1e4a-8a0": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Pure grace in white \u2728",
+      "updated_at": "2026-12-06T03:53:26.646233+00:00"
+    },
+    "sched_4b73621c-c0c": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "That emerald glow \ud83c\udf3f\u2728",
+      "updated_at": "2026-12-06T03:54:05.984133+00:00"
+    },
+    "sched_80a75489-bc4": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Green saree hits different \ud83c\udf3f\u2728",
+      "updated_at": "2026-12-06T03:55:05.225214+00:00"
+    },
+    "sched_aa916a41-024": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Diwali elegance unlocked \u2728",
+      "updated_at": "2026-12-06T03:55:42.179774+00:00"
+    },
+    "sched_cd89a0d2-661": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Moments that feel like poetry",
+      "updated_at": "2026-12-06T03:56:41.017355+00:00"
+    },
+    "sched_02b84a5b-3da": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Diwali glow hits different \u2728",
+      "updated_at": "2026-12-06T03:57:23.607254+00:00"
+    },
+    "sched_2b19789e-933": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Grace in every fold \u2728",
+      "updated_at": "2026-12-06T03:58:05.927005+00:00"
+    },
+    "sched_03226a78-13a": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Nature's pure aesthetic \u2728",
+      "updated_at": "2026-12-06T03:58:46.149528+00:00"
+    },
+    "sched_65c38cf5-7e0": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "viral_box",
+      "caption_mode": "romanized",
+      "hook_text": "Diwali sparkle is here",
+      "updated_at": "2026-12-06T03:59:38.185951+00:00"
+    },
+    "sched_4fbadae2-818": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Yellow suit elegance \u2728",
+      "updated_at": "2026-12-06T04:01:02.403556+00:00"
+    },
+    "sched_f1271f10-2c7": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "That pink lehenga hits different \ud83d\udc96",
+      "updated_at": "2026-12-06T04:02:15.207044+00:00"
+    },
+    "sched_224c9207-4ac": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Moments that stay \u2728",
+      "updated_at": "2026-12-06T04:03:18.285250+00:00"
+    },
+    "sched_f9058b24-248": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "That emerald green glow \ud83c\udf3f\u2728",
+      "updated_at": "2026-12-06T04:04:02.319982+00:00"
+    },
+    "sched_3f9fb95b-13e": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Festive Look You Need \u2728",
+      "updated_at": "2026-12-06T04:05:14.013085+00:00"
+    },
+    "sched_3756264c-d72": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "That mint green glow \u2728",
+      "updated_at": "2026-12-06T04:06:17.979906+00:00"
+    },
+    "sched_8418ff4c-460": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "viral_box",
+      "caption_mode": "romanized",
+      "hook_text": "That purple glow hits different \u2728",
+      "updated_at": "2026-12-06T04:07:28.474938+00:00"
+    },
+    "sched_443f7e56-f21": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Black garba glam",
+      "updated_at": "2026-12-06T04:08:36.383316+00:00"
+    },
+    "sched_75254195-0f4": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0a9c\u0939\u093e\u0901 \u0930\u093e\u0927\u093e-\u0915\u0943\u0937\u094d\u0923 \u0915\u0940 \u092a\u094d\u0930\u0947\u092e \u0915\u0939\u093e\u0928\u0940\u2026",
+      "updated_at": "2026-12-06T04:09:36.871499+00:00"
+    },
+    "sched_59d3d47c-040": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "viral_box",
+      "caption_mode": "romanized",
+      "hook_text": "Royal red elegance \u2728",
+      "updated_at": "2026-12-06T04:10:10.613914+00:00"
+    },
+    "sched_61cd6c15-442": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "80s vintage look",
+      "updated_at": "2026-12-06T04:11:26.276427+00:00"
+    },
+    "sched_13d870bf-64d": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Do you remember the 80s?",
+      "updated_at": "2026-12-06T04:15:04.565852+00:00"
+    },
+    "sched_5dfd8ed5-864": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Dreamy white ethnic glam",
+      "updated_at": "2026-12-06T04:17:43.172855+00:00"
+    },
+    "sched_9ad1b861-625": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Garba Ready Looks \u2728",
+      "updated_at": "2026-12-06T04:18:59.884872+00:00"
+    },
+    "sched_cee83165-22b": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Good things take time \ud83c\udf3f\u2728",
+      "updated_at": "2026-12-06T04:20:23.720041+00:00"
+    },
+    "sched_d3babe03-26f": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u092e\u0928 \u0915\u094b \u0938\u0941\u0915\u0942\u0928 \u0926\u0947\u0928\u0947 \u0935\u093e\u0932\u0940 \u091c\u0917\u0939 \u2764\ufe0f",
+      "updated_at": "2026-12-06T04:20:50.618051+00:00"
+    },
+    "sched_9f3a9865-0ea": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Yaad bhi apni le jate\u2026",
+      "updated_at": "2026-12-06T04:21:29.575268+00:00"
+    },
+    "sched_3a981ceb-744": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Weekend vibes unlocked \u2728",
+      "updated_at": "2026-12-06T04:23:35.453050+00:00"
+    },
+    "sched_b46ec874-14b": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Mera yar kya mujhse door hua",
+      "updated_at": "2026-12-06T04:24:35.934960+00:00"
+    },
+    "sched_2ad94f86-310": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Green saree magic \ud83c\udf3f",
+      "updated_at": "2026-12-06T04:26:12.484448+00:00"
+    },
+    "sched_d6525e52-eea": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Chunni ki galti nahi hai! \u2764\ufe0f",
+      "updated_at": "2026-12-06T04:27:09.659138+00:00"
+    },
+    "sched_41b33dbd-954": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Late night thoughts \u2728",
+      "updated_at": "2026-12-06T04:29:21.403712+00:00"
+    },
+    "sched_bbf6ceee-ff3": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Chala jaunga...",
+      "updated_at": "2026-12-06T04:32:25.222640+00:00"
+    },
+    "sched_0bf84d10-904": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "POV: When your hair does this \u2728",
+      "updated_at": "2026-12-06T04:34:33.032399+00:00"
+    },
+    "sched_9aaa4fd7-54d": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Main hasina, naznina...",
+      "updated_at": "2026-12-06T04:36:19.791615+00:00"
+    },
+    "sched_9d994d37-30b": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Mere pyar ki kadar hogi",
+      "updated_at": "2026-12-06T04:37:50.702275+00:00"
+    },
+    "sched_bb082c2c-0ab": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "\u0bae\u0ba9\u0bae\u0bcd \u0d24\u0d47\u0b9f\u0bc1\u0bae\u0bcd \u0b85\u0bae\u0bc8\u0ba4\u0bbf \ud83e\udd0d\u2728",
+      "updated_at": "2026-12-06T04:38:59.724441+00:00"
+    },
+    "sched_872d98d2-cc5": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Good things take time \ud83c\udf3f\u2728",
+      "updated_at": "2026-12-06T04:39:07.630432+00:00"
+    },
+    "sched_3c9bb530-441": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "4 Gorgeous Traditional Looks \u2728",
+      "updated_at": "2026-12-06T04:39:20.227870+00:00"
+    },
+    "sched_7664d895-cb5": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Can I make you smile? \u2764\ufe0f",
+      "updated_at": "2026-12-06T04:41:52.615210+00:00"
+    },
+    "sched_6b8bcbbc-cab": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Dil Lga Liya \u2764\ufe0f",
+      "updated_at": "2026-12-06T04:44:18.568104+00:00"
+    },
+    "sched_2c9b4741-d63": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "O ri sakhi...",
+      "updated_at": "2026-12-06T04:46:57.493458+00:00"
+    },
+    "sched_d9791780-b00": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Dil pe chalai chhuriya \u2728",
+      "updated_at": "2026-12-06T04:48:23.495981+00:00"
+    },
+    "sched_391c70d7-e0a": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "zoom_in",
+        "bloom",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "The only expression you need. \u2728",
+      "updated_at": "2026-12-06T14:49:11.402307+00:00"
+    },
+    "sched_f06224cd-912": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "The only thing that matters... \u2764\ufe0f",
+      "updated_at": "2026-12-06T14:51:48.677805+00:00"
+    },
+    "sched_643f3179-6ea": {
+      "vibe": "ai_girl",
+      "color_grade": "warm_golden",
+      "effects": [
+        "bloom",
+        "zoom_in",
+        "zoom_out"
+      ],
+      "caption_style": "cyber_glow",
+      "caption_mode": "romanized",
+      "hook_text": "Self-love comes first. \u2728",
+      "updated_at": "2026-12-06T14:52:48.945728+00:00"
+    },
+    "91045874-072f-4f3b-94e3-984e71ddc90a": {
+      "caption_mode": "native",
+      "hook_text": "\u0c2a\u0c40\u0c30\u0c3f\u0c2f\u0c21\u0c4d\u0c38\u0c4d \u0c28\u0c4a\u0c2a\u0c4d\u0c2a\u0c3f\u0c15\u0c3f \u0c28\u0c3e \u0c38\u0c40\u0c15\u0c4d\u0c30\u0c46\u0c1f\u0c4d \u0c15\u0c3f\u0c1a\u0c3f\u0c21\u0c40",
+      "narrator_language": "telugu",
+      "narrator_tone": "satire",
+      "voice_profile": "cute_female",
+      "updated_at": "2026-12-07T08:04:19.109069+00:00"
+    },
+    "456b4700-d4ea-44fb-851b-bd4c3b2adfc3": {
+      "caption_mode": "native",
+      "hook_text": "\u0c35\u0c30\u0c4d\u0c37\u0c02 \u0c35\u0c38\u0c4d\u0c24\u0c47 \u0c1a\u0c3e\u0c32\u0c41",
+      "narrator_language": "telugu",
+      "narrator_tone": "satire",
+      "voice_profile": "cute_female",
+      "updated_at": "2026-12-07T12:28:15.096921+00:00"
+    },
+    "bdca204c-ab66-401b-9017-17ca04c6b9cf": {
+      "caption_mode": "native",
+      "hook_text": "\u0c35\u0c30\u0c4d\u0c37\u0c02\u0c32\u0c4b \u0c2c\u0c26\u0c4d\u0c26\u0c15\u0c02 \u0c15\u0c26\u0c3e",
+      "narrator_language": "telugu",
+      "narrator_tone": "satire",
+      "voice_profile": "cute_female",
+      "updated_at": "2026-12-07T12:49:27.426115+00:00"
+    }
+  }
+}

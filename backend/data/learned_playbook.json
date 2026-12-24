@@ -1,0 +1,17 @@
+{
+  "winning_patterns": [
+    "Open videos with an immediate sensory action or satisfying movement in the first 2 seconds to instantly break the scroll.",
+    "Use hyper-fast, rhythmic editing cuts (0.5 to 1.5 seconds) synced tightly with crisp ASMR soundscapes instead of generic talking-head introductions.",
+    "Pair localized relatable storytelling or lifestyle aesthetics with high-contrast macro visual close-ups to sustain long watch-time."
+  ],
+  "avoid_patterns": [
+    "Over-reliance on static portrait framing combined with generic text or voiceover setups that lack immediate visual payoff.",
+    "Repetitive styling formulas that rely on identical color grades and slow zoom effects without an active micro-narrative arc."
+  ],
+  "next_experiments": [
+    "Combine the untried 'scatter_brain' and 'shake' dynamic motion effects with the 'cyber_glow' caption style for a high-energy transition hook.",
+    "Test a sensory-driven lifestyle micro-vlog using the 'split_swap' effect paired with minimalist 'viral_box' captions and crisp ambient sound design."
+  ],
+  "updated_at": "2026-12-24T00:42:49.699718+00:00",
+  "model": "gemini-3.5-flash-lite"
+}

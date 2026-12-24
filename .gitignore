@@ -6,11 +6,25 @@ backend/__pycache__/
 *.py[cod]
 backend/.env
 backend/tokens/
-backend/data/
+backend/data/*
+!backend/data/*.json
+!backend/data/ig_references/
+backend/data/ig_references/*
+!backend/data/ig_references/*.json
+!backend/data/lab_eval/
+backend/data/lab_eval/*
+!backend/data/lab_eval/config.json
+!backend/data/library/
+backend/data/library/**
+!backend/data/library/**/
+!backend/data/library/**/*.json
 backend/videos/
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
+*.log.old
 
 # Node / Frontend
 frontend/node_modules/

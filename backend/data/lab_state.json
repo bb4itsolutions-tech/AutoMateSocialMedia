@@ -1,0 +1,39 @@
+{
+  "auto_apply_to_autopilot": false,
+  "staged_rules": {
+    "drop_effects": [],
+    "boost_effects": [
+      "zoom_in",
+      "bloom",
+      "shake",
+      "split_swap",
+      "doodle"
+    ],
+    "preferred_vibe": "auto",
+    "preferred_caption_style": "auto",
+    "notes": [
+      "Test the 'shake' effect combined with 'cyber_glow' captions over an immersive macro-framing opener to drive high sensory retention",
+      "Apply the 'split_swap' transition style paired with 'ali' captions to create a dynamic visual contrast within the first two seconds"
+    ],
+    "tested_count": 1,
+    "promoted_at": null
+  },
+  "reference_learnings": [],
+  "test_renders": [
+    {
+      "id": "bdb7f463",
+      "filename": "lab_test_2fce8ba7.mp4",
+      "media_url": "/api/lab/media/preview/lab_test_2fce8ba7.mp4",
+      "source_name": "DgZinpguybi.mp4",
+      "effects_used": [
+        "zoom_in",
+        "bloom",
+        "zoom_in"
+      ],
+      "caption_style": "viral_box",
+      "created_at": "2026-12-06T04:40:03.144197+00:00"
+    }
+  ],
+  "drama_output_dir": "data\\drama_studio",
+  "drama_renders": []
+}
