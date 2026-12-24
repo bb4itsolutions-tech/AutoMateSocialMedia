@@ -32,6 +32,8 @@ from app.services.ai_director import VibeType, _probe_duration, generate_edit_pl
 from app.services.ai_metadata import generate_metadata
 from app.services.caption_gen import CaptionMode, CaptionStyle, generate_video_captions
 from app.services.fx_renderer import render_ai_effects
+from app.services.ig_techniques.motion_plan import PREVIEW_STYLES as MOTION_STYLES
+from app.services.ig_techniques.edit_history import recipe, remember
 from app.services.learning_memory import build_learning_context, record_editing_choice, record_job_edit_recipe
 from app.services.local_library import (
     _meta_path,
@@ -231,7 +233,7 @@ def get_scheduler_config() -> dict[str, Any]:
         "safety_strictness": "balanced",
         "ig_target_channel": "ig",
         "ig_mirror_flip": False,
-        "ig_edit_style": "auto",
+        "ig_edit_style": "auto_director",
         "yt_target_channel": "youtube_2d",
         "yt_language": "telugu",
         "yt_caption_script": "native",
@@ -1174,7 +1176,9 @@ async def _prepare_edited_assets(
     vibe: VibeType = cfg.get("vibe", "auto")
     cap_mode: CaptionMode = cfg.get("caption_mode", "romanized")
     cap_style: CaptionStyle = cfg.get("caption_style", "auto")
-    ig_edit_style = str(cfg.get("ig_edit_style") or "auto")
+    ig_edit_style = str(cfg.get("ig_edit_style") or "auto_director")
+    if ig_edit_style == "auto_director" and item.get("source") in {"youtube", "local_folder", "local_upload"}:
+        ig_edit_style = "auto"
 
     # IG uses its own video-driven English AI Director settings (isolated from YouTube 2D Telugu learnings)
     lab_enabled_effects: Optional[list[str]] = None
@@ -1194,23 +1198,26 @@ async def _prepare_edited_assets(
     }
 
     if cfg.get("enable_ai_fx", True):
-        try:
-            edl = await generate_edit_plan(
-                video_path=src_video,
-                ig_caption=item.get("ig_caption") or "",
-                api_key=settings.GEMINI_API_KEY,
-                vibe=vibe,
-                enabled_effects=lab_enabled_effects,
-                learning_context=effective_learning_ctx,
-                ig_edit_style=ig_edit_style,
-                is_preview=is_preview,
-            )
-            edl["subscribe_cta"] = bool(cfg.get("subscribe_cta", True))
-            edl["subscribe_text"] = str(cfg.get("subscribe_text") or "Subscribe for more")[:36]
-        except Exception as exc:
-            logger.warning("Auto-scheduler AI Director fallback for %s: %s", item.get("id"), exc)
+        edl = await generate_edit_plan(
+            video_path=src_video,
+            ig_caption=item.get("ig_caption") or "",
+            api_key=settings.GEMINI_API_KEY,
+            vibe=vibe,
+            enabled_effects=lab_enabled_effects,
+            learning_context=effective_learning_ctx,
+            ig_edit_style=ig_edit_style,
+            is_preview=is_preview,
+        )
+        edl["subscribe_cta"] = bool(cfg.get("subscribe_cta", True))
+        edl["subscribe_text"] = str(cfg.get("subscribe_text") or "Subscribe for more")[:36]
+    edl["preserve_timeline"] = True
 
-    if cfg.get("enable_captions", False):
+    if edl.get("motion_design"):
+        # These compositions use full-frame type and need the lower third clear.
+        edl["subscribe_cta"] = False
+        edl["motion_design"]["refrain"] = str(cfg.get("motion_refrain") or "").strip().upper()[:10]
+
+    if cfg.get("enable_captions", False) and not edl.get("motion_design"):
         try:
             cap_res = await generate_video_captions(
                 video_path=src_video,
@@ -1228,9 +1235,11 @@ async def _prepare_edited_assets(
 
     edl["mirror_horizontal"] = bool(cfg.get("ig_mirror_flip", False))
     hook_txt = str(edl.get("hook_text") or "").strip()
-    if not hook_txt or re.search(r"[\u0900-\u0D7F]", hook_txt):
-        edl["hook_text"] = "Effortless grace"
-    edl["render_hook_banner"] = not bool(edl.get("suppress_hook_banner", False))
+    edl["render_hook_banner"] = (
+        bool(hook_txt) and hook_txt.lower() not in {"effortless grace", "watch till the end"}
+        and not edl.get("suppress_hook_banner") and ig_edit_style != "clean_minimal"
+        and len(hook_txt) <= 36 and not edl.get("captions")
+    )
 
     ig_tech = str(edl.get("ig_technique") or "clean_cinematic")
     ig_pal = (edl.get("ig_palette") or {}).get("id") if isinstance(edl.get("ig_palette"), dict) else None
@@ -1245,6 +1254,11 @@ async def _prepare_edited_assets(
         ig_reason,
     )
 
+    # A failed render must never silently publish the raw Reel.
+    await render_ai_effects(input_path=src_video, output_path=edited_video, edl=edl)
+    if not Path(edited_video).is_file() or not Path(edited_video).stat().st_size:
+        raise RuntimeError("No edited video was produced. Upload stopped.")
+
     if not is_preview:
         from app.services.ig_techniques import record_ig_technique
 
@@ -1255,28 +1269,36 @@ async def _prepare_edited_assets(
             title_badge=str(edl.get("ig_badge_text") or ""),
         )
 
-    fx_names = [s.get("effect") for s in (edl.get("segments") or []) if s.get("effect")]
-    if ig_tech and ig_tech != "clean_cinematic":
-        fx_names.append(ig_tech)
+        fx_names = [s.get("effect") for s in (edl.get("segments") or []) if s.get("effect")]
+        design = edl.get("motion_design") or {}
+        fx_names.extend(dict.fromkeys(s["effect"] for s in design.get("scenes", []) if s["effect"] != "live"))
+        if design.get("reference_id"):
+            fx_names.append("reference_" + design["reference_id"])
+        if ig_tech and ig_tech != "clean_cinematic":
+            fx_names.append(ig_tech)
 
-    record_job_edit_recipe(
-        job_id=f"sched_{item['id']}",
-        vibe=str(edl.get("vibe", "auto")),
-        color_grade=str(edl.get("color_grade", "none")),
-        effects=fx_names,
-        caption_style=str(edl.get("caption_style", "hormozi")),
-        caption_mode=cap_mode,
-        hook_text=str(edl.get("hook_text", "")),
-    )
+        record_job_edit_recipe(
+            job_id=f"sched_{item['id']}",
+            vibe=str(edl.get("vibe", "auto")),
+            color_grade=str(edl.get("color_grade", "none")),
+            effects=fx_names,
+            caption_style=str(edl.get("caption_style", "hormozi")),
+            caption_mode=cap_mode,
+            hook_text=str(edl.get("hook_text", "")),
+        )
 
-    final_video_path = src_video
-    try:
-        await render_ai_effects(input_path=src_video, output_path=edited_video, edl=edl)
-        if Path(edited_video).is_file():
-            final_video_path = edited_video
-    except Exception as exc:
-        logger.warning("Auto-scheduler FX render fallback to raw video for %s: %s", item.get("id"), exc)
-
+    edit_meta = {
+        "recipe": recipe(edl),
+        "technique": ig_tech,
+        "palette": (edl.get("ig_palette") or {}).get("name") if isinstance(edl.get("ig_palette"), dict) else None,
+        "badge_text": edl.get("ig_badge_text") or "",
+        "adds_duration_sec": adds_sec,
+        "beat_times": edl.get("beat_times", []),
+        "scenes": (edl.get("motion_design") or {}).get("scenes", []),
+        "reason": ig_reason,
+    }
+    if is_preview:
+        return edited_video, None, edit_meta
     final_thumb = item.get("thumbnail_path")
     try:
         await generate_ai_thumbnail(
@@ -1290,32 +1312,29 @@ async def _prepare_edited_assets(
     except Exception as exc:
         logger.warning("Auto-scheduler thumbnail skipped for %s: %s", item.get("id"), exc)
 
-    edit_meta = {
-        "technique": ig_tech,
-        "palette": (edl.get("ig_palette") or {}).get("name") if isinstance(edl.get("ig_palette"), dict) else None,
-        "badge_text": edl.get("ig_badge_text") or "",
-        "adds_duration_sec": adds_sec,
-        "reason": ig_reason,
-    }
-    return final_video_path, final_thumb, edit_meta
+    return edited_video, final_thumb, edit_meta
 
 
-async def preview_edit_library_item(item: dict[str, Any]) -> dict[str, Any]:
-    """Render a test edit of a single IG library item into data/previews for in-browser review."""
-    cfg = get_scheduler_config()
-    with Session(engine) as session:
-        learning_ctx = build_learning_context(session)
+async def preview_edit_library_item(
+    item: dict[str, Any], style: Optional[str] = None, refrain: str = ""
+) -> dict[str, Any]:
+    """An explicit preview style is local to this render, never a scheduler update."""
+    cfg = dict(get_scheduler_config())
+    if style is not None:
+        if style not in MOTION_STYLES:
+            raise ValueError("Unknown preview style")
+        cfg.update(enable_ai_fx=True, ig_edit_style=style, motion_refrain=refrain)
     preview_dir = Path(settings.VIDEOS_DIR).resolve().parent / "previews"
     preview_dir.mkdir(parents=True, exist_ok=True)
-    edited_video, _, edit_meta = await _prepare_edited_assets(
-        item, cfg, learning_ctx, preview_dir, is_preview=True
-    )
-    target = preview_dir / f"preview_{item['id']}.mp4"
-    if edited_video != str(target) and Path(edited_video).is_file():
-        import shutil
+    # Independent staging paths prevent one preview from serving another's partial render.
+    import tempfile
 
-        shutil.copy2(edited_video, target)
-    return {"output_path": str(target), **edit_meta}
+    suffix = f"_{style}" if style else ""
+    target = preview_dir / f"preview_{item['id']}{suffix}.mp4"
+    with tempfile.TemporaryDirectory(dir=preview_dir) as folder:
+        video, _, meta = await _prepare_edited_assets(item, cfg, "", Path(folder), is_preview=True)
+        Path(video).replace(target)
+    return {"output_path": str(target), **meta}
 
 
 async def process_due_scheduled_uploads(
@@ -1584,7 +1603,7 @@ async def process_due_scheduled_uploads(
                     "step_label": (
                         f"Writing {cfg.get('yt_language', 'telugu').title()} Story Script..."
                         if is_yt_source
-                        else "Running AI Director FX & Captions..."
+                        else "Matching visual edits to the original song..."
                     ),
                     "item_id": sched_id,
                     "filename": _display_name(item),
@@ -1704,6 +1723,8 @@ async def process_due_scheduled_uploads(
                 }
                 item.update(done_fields)
                 _update_queue_item(sched_id, done_fields)
+                if not is_yt_source and len(prep_res)>2:
+                    remember(yt_res, prep_res[2].get("recipe"))
                 _record_api_units(item_platform, _YT_UPLOAD_UNIT_COST)
 
                 if item.get("library_item_id"):

@@ -31,7 +31,7 @@ class TestIGTechniques(unittest.TestCase):
         settings.VIDEOS_DIR = self._orig_videos_dir
         self._tmp.cleanup()
 
-    def test_selects_scrapbook_freeze_for_clean_solo_clip_and_extends_duration(self) -> None:
+    def test_selects_scrapbook_freeze_for_clean_solo_clip_without_extending_duration(self) -> None:
         analysis = {
             "duration": 10.5,
             "primary_framing": "solo_full_body",
@@ -55,7 +55,8 @@ class TestIGTechniques(unittest.TestCase):
             ig_caption="Saree vibes in the sun",
         )
         self.assertEqual(plan["technique"], "scrapbook_freeze")
-        self.assertGreaterEqual(plan["adds_duration_sec"], 2.0)
+        self.assertEqual(plan["adds_duration_sec"], 0.0)
+        self.assertLess(plan["freeze_inserts"][0]["duration_sec"], 1.0)
         self.assertEqual(len(plan["freeze_inserts"]), 1)
         self.assertEqual(plan["freeze_inserts"][0]["at_sec"], 1.8)
         self.assertTrue(bool(plan["badge_text"]))

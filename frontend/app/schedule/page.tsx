@@ -6,7 +6,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  CalendarClock,
   CheckCircle2,
   ExternalLink,
   Play,
@@ -60,6 +59,7 @@ export default function SchedulePage() {
   const { toast } = useToast();
   const [platform, setPlatform] = React.useState<"instagram" | "youtube">("instagram");
   const [activeTab, setActiveTab] = React.useState<WorkspaceTab>("queues");
+  const [highlight, setHighlight] = React.useState("");
   const [showSettings, setShowSettings] = React.useState(false);
 
   const [queue, setQueue] = React.useState<ScheduleItem[]>([]);
@@ -96,6 +96,20 @@ export default function SchedulePage() {
     const timer = setInterval(load, 8000);
     return () => clearInterval(timer);
   }, [load]);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("platform")==="youtube") setPlatform("youtube");
+    const tab = params.get("tab");
+    if (tab==="review" || tab==="failed") setActiveTab(tab);
+    if (params.get("panel")==="editing") setShowSettings(true);
+    if (tab==="uploaded") setHighlight("uploaded");
+    else if (params.has("item")) setHighlight("queue-"+params.get("item"));
+  }, []);
+  React.useEffect(() => {
+    if (loading) return;
+    if (highlight) document.getElementById(highlight)?.scrollIntoView({ block:"center" });
+  }, [loading, highlight]);
 
   const isYt = platform === "youtube";
   const cfg = status?.config || {};
@@ -258,11 +272,10 @@ export default function SchedulePage() {
     <div className="w-full space-y-4">
       {/* Header + Platform Switcher + Controls */}
       <div className="glass-card rounded-2xl p-4 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl font-bold text-white flex items-center gap-2">
-              <CalendarClock className="h-5 w-5 text-purple-400" />
-              Schedule &amp; Auto-Pilot
+            <h1 className="page-title flex items-center gap-2">
+              Schedule
             </h1>
             <span
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
@@ -271,7 +284,7 @@ export default function SchedulePage() {
                   : "border-white/15 bg-white/5 text-slate-300"
               }`}
             >
-              {scheduleForTomorrow ? "Next-Day Mode (5 AM–9 PM)" : "Same-Day Mode"}
+              {scheduleForTomorrow ? "Next-day mode" : "Same-day mode"}
             </span>
           </div>
 
@@ -377,7 +390,7 @@ export default function SchedulePage() {
 
         {/* 4-Tile Full-Width KPI Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <div className="rounded-xl border border-white/10 bg-slate-950/60 px-3.5 py-2.5 flex items-center justify-between">
+          <div className="rounded-xl border border-white/10 bg-slate-950/60 px-3.5 py-2.5 flex flex-col items-start justify-between sm:flex-row sm:items-center">
             <div>
               <div className="text-[11px] text-slate-400">Uploaded Today (Quota)</div>
               <div className="text-lg font-bold font-mono text-white">
@@ -387,17 +400,17 @@ export default function SchedulePage() {
             <span className="text-[10px] text-slate-400 font-mono">{todayDate || "Today"}</span>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-slate-950/60 px-3.5 py-2.5 flex items-center justify-between">
+          <div className="rounded-xl border border-white/10 bg-slate-950/60 px-3.5 py-2.5 flex flex-col items-start justify-between sm:flex-row sm:items-center">
             <div>
               <div className="text-[11px] text-slate-400">Today on YouTube</div>
               <div className="text-lg font-bold font-mono text-white">
                 {todayOnYt} / {dailyLimit}
               </div>
             </div>
-            <span className="text-[10px] text-emerald-300">Auto-publishing</span>
+            <span className="text-[10px] text-emerald-300">On calendar</span>
           </div>
 
-          <div className="rounded-xl border border-purple-500/25 bg-purple-500/5 px-3.5 py-2.5 flex items-center justify-between">
+          <div className="rounded-xl border border-purple-500/25 bg-purple-500/5 px-3.5 py-2.5 flex flex-col items-start justify-between sm:flex-row sm:items-center">
             <div>
               <div className="text-[11px] text-purple-200">Tomorrow Ready</div>
               <div
@@ -411,7 +424,7 @@ export default function SchedulePage() {
             <span className="text-[10px] text-purple-300 font-mono">{tomorrowDate || "Next day"}</span>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-slate-950/60 px-3.5 py-2.5 flex items-center justify-between">
+          <div className="rounded-xl border border-white/10 bg-slate-950/60 px-3.5 py-2.5 flex flex-col items-start justify-between sm:flex-row sm:items-center">
             <div>
               <div className="text-[11px] text-slate-400">API Units Left</div>
               <div
@@ -456,7 +469,8 @@ export default function SchedulePage() {
         )}
 
         {/* Collapsible Auto-Pilot Settings Drawer */}
-        {showSettings && (
+        {showSettings && loading && <p role="status" className="p-3 text-sm text-slate-400">Loading current settings…</p>}
+        {showSettings && status && (
           <div className="rounded-xl border border-white/10 bg-slate-950/75 p-3.5 space-y-3">
             <div className="flex items-center gap-2 text-xs font-semibold text-purple-300">
               <Sparkles className="h-3.5 w-3.5" />
@@ -464,7 +478,7 @@ export default function SchedulePage() {
             </div>
 
             {isYt ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-6 gap-2.5">
                 <label className="space-y-1 text-[11px] text-slate-400">
                   <span>Target Channel</span>
                   <select
@@ -536,7 +550,7 @@ export default function SchedulePage() {
                 </label>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-6 gap-2.5">
                 <label className="space-y-1 text-[11px] text-slate-400">
                   <span>Target Channel</span>
                   <select
@@ -555,10 +569,14 @@ export default function SchedulePage() {
                     onChange={(e) => saveCfg({ ig_edit_style: e.target.value })}
                     className="w-full h-8 rounded-lg border border-white/10 bg-slate-900 px-2 text-xs text-white"
                   >
-                    <option value="auto">Auto (Video-Adaptive)</option>
+                    <option value="auto">Auto (Beat Sync)</option>
+                    <option value="auto_director">Auto Director</option>
                     <option value="scrapbook_freeze">Scrapbook Freeze (#1)</option>
                     <option value="depth_lyrics_tunnel">3D Depth Lyrics (#2)</option>
                     <option value="clean_minimal">Clean Minimal Only</option>
+                    <option value="luxury_fashion">Luxury Fashion</option>
+                    <option value="orbit_3d">3D Gallery</option>
+                    <option value="music_video">Music Video</option>
                   </select>
                 </label>
                 <label className="space-y-1 text-[11px] text-slate-400">
@@ -635,7 +653,7 @@ export default function SchedulePage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-white/10">
               <label className="space-y-1 text-[11px] text-slate-400">
-                <span>Time Slots (5 AM–9 PM, press Enter to save)</span>
+                <span>Time slots · Press Enter to save</span>
                 <input
                   type="text"
                   value={timeSlotsText}
@@ -690,7 +708,7 @@ export default function SchedulePage() {
                       checked={cfg.enable_ai_fx ?? true}
                       onChange={(e) => saveCfg({ enable_ai_fx: e.target.checked })}
                     />
-                    AI Director FX
+                    Beat sync (original music and length)
                   </label>
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -728,7 +746,7 @@ export default function SchedulePage() {
               </label>
               <label
                 className="inline-flex items-center gap-1.5 cursor-pointer text-purple-200 font-medium"
-                title="Always plan waiting videos starting from tomorrow's 5 AM–9 PM slots so opening the laptop late never misses morning uploads."
+                title="Plan waiting videos starting with tomorrow’s configured time slots."
               >
                 <input
                   type="checkbox"
@@ -833,16 +851,18 @@ export default function SchedulePage() {
                         const lib = libById.get(item.library_item_id);
                         return (
                           <div
-                            key={item.id}
-                            className="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 flex items-center justify-between gap-2.5 hover:border-white/20 transition"
+                            key={item.id} id={"queue-"+item.id}
+                            data-selected={highlight==="queue-"+item.id}
+                            className="scroll-mt-24 data-[selected=true]:border-purple-400 data-[selected=true]:bg-purple-500/15 rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 flex items-center justify-between gap-2.5 hover:border-white/20 transition"
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               <span className="shrink-0 rounded-md bg-purple-500/15 border border-purple-400/25 px-2 py-0.5 text-[11px] font-mono font-semibold text-purple-200">
                                 {timePart}
                               </span>
+                              {lib?.thumbnail_url && <img alt="" loading="lazy" src={API_BASE+lib.thumbnail_url} className="hidden h-12 w-9 shrink-0 rounded-md object-cover object-top sm:block"/>}
                               <div className="min-w-0">
                                 <p className="text-xs font-medium text-white truncate">
-                                  {item.title || lib?.title || lib?.filename || item.library_item_id}
+                                  {item.title || lib?.title || (item.ig_username && (isYt ? item.ig_username : "@"+item.ig_username.replace(/^@/,""))) || lib?.filename || item.library_item_id}
                                 </p>
                                 <div className="flex items-center gap-1.5 mt-0.5">
                                   <StatusBadge status={item.status} />
@@ -907,7 +927,7 @@ export default function SchedulePage() {
           </section>
 
           {/* RIGHT: SCHEDULED ON YOUTUBE */}
-          <section className="glass-card rounded-2xl p-4 space-y-3">
+          <section id="uploaded" className="glass-card scroll-mt-24 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-white/10">
               <h2 className="text-sm font-semibold text-white">
                 Scheduled on YouTube ({scheduled.length})

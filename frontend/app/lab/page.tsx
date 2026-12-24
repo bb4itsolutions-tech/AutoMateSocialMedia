@@ -1,40 +1,29 @@
 "use client";
 
 import * as React from "react";
+import { Instagram, ChartNoAxesCombined, Youtube } from "lucide-react";
 import { AiLabStudio } from "@/components/ai-lab-studio";
 import { LabEvaluator } from "@/components/lab-evaluator";
+import { InstagramLab } from "@/components/instagram-lab";
 
 export default function LabPage() {
-  const [tab, setTab] = React.useState<"eval" | "studio">("eval");
+  const [tab, setTab] = React.useState<"eval" | "studio" | "instagram">("eval");
 
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab")==="instagram") setTab("instagram");
+  }, []);
   return (
-    <div className="w-full space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setTab("eval")}
-          className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-            tab === "eval"
-              ? "bg-purple-600 text-white"
-              : "border border-white/15 bg-slate-900 text-slate-300 hover:text-white"
-          }`}
-        >
-          Scorecard &amp; Experiments
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("studio")}
-          className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-            tab === "studio"
-              ? "bg-purple-600 text-white"
-              : "border border-white/15 bg-slate-900 text-slate-300 hover:text-white"
-          }`}
-        >
-          YouTube &amp; Drama Lab
-        </button>
-      </div>
-
-      {tab === "eval" ? <LabEvaluator /> : <AiLabStudio />}
+    <div className="w-full space-y-5">
+      <h1 className="page-title">Lab</h1>
+      <nav aria-label="Lab tools" className="flex flex-wrap gap-1 border-b border-white/10">
+        {([["eval","Scorecard & experiments", ChartNoAxesCombined], ["studio","YouTube & drama", Youtube],
+           ["instagram","Instagram references", Instagram]] as const).map(([id, name, Icon]) =>
+          <button type="button" key={id} aria-pressed={tab===id} onClick={() => setTab(id)}
+            className="inline-flex items-center gap-2 border-b-2 border-transparent px-3 py-3 text-[13px] font-medium text-slate-400 hover:text-white aria-pressed:border-purple-400 aria-pressed:text-purple-300">
+            <Icon size={16}/>{name}
+          </button>)}
+      </nav>
+      {tab === "eval" ? <LabEvaluator /> : tab === "instagram" ? <InstagramLab /> : <AiLabStudio />}
     </div>
   );
 }

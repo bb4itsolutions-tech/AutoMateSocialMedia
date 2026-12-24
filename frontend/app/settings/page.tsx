@@ -14,14 +14,13 @@ export default function SettingsPage() {
 
   const load = React.useCallback(async () => {
     try {
-      const [s, c1, c2] = await Promise.all([
+      const [s, connections] = await Promise.all([
         getSettings(),
-        getYouTubeStatus("ig").catch(() => null),
-        getYouTubeStatus("youtube_2d").catch(() => null),
+        getYouTubeStatus().catch(() => null),
       ]);
       setSettings(s);
-      setYtIg(c1);
-      setYt2d(c2);
+      setYtIg(connections?.channels?.ig ?? null);
+      setYt2d(connections?.channels?.youtube_2d ?? null);
     } catch {
       // ignore
     }
@@ -47,9 +46,9 @@ export default function SettingsPage() {
 
   return (
     <div className="w-full space-y-4">
-      <div className="glass-card rounded-2xl p-4">
-        <h1 className="text-xl font-bold text-white">Settings, Channels &amp; Providers</h1>
-        <p className="text-xs text-slate-400">Connect both YouTube OAuth channels, manage Gemini multi-key rotation, AI providers, and downloaders.</p>
+      <div className="pb-1">
+        <h1 className="page-title">Settings</h1>
+        <p className="mt-1.5 text-sm text-slate-400">Manage your YouTube channels, AI providers and download tools.</p>
       </div>
 
       {/* YouTube Channel Connections */}
@@ -59,7 +58,7 @@ export default function SettingsPage() {
           { key: "youtube_2d", label: "Channel 2 (YouTube 2D Studio)", status: yt2d },
         ].map((ch) => (
           <div key={ch.key} className="glass-card rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm font-semibold text-white flex items-center gap-2">
                 <Youtube className="h-4 w-4 text-red-400" /> {ch.label}
               </div>
@@ -68,9 +67,19 @@ export default function SettingsPage() {
                   ch.status?.connected ? "bg-emerald-500/20 text-emerald-300" : "bg-amber-500/20 text-amber-300"
                 }`}
               >
-                {ch.status?.connected ? ch.status.channel_title || "Connected" : "Not Connected"}
+                {ch.status?.connected ? ch.status.channel_name || "Connected" : "Not Connected"}
               </span>
             </div>
+            {ch.key === "ig" && ch.status?.connected && (
+              <div className="space-y-2 rounded-xl bg-white/5 p-3 text-xs text-slate-300">
+                <div className="font-semibold text-white">Auto Director · Retention learning</div>
+                <p>Compare the first week of watch time for similar Shorts. This uses separate read-only access.</p>
+                <a className="inline-block font-medium text-purple-300 hover:underline" target="_blank" rel="noreferrer"
+                  href={API_BASE + "/api/youtube/auth?channel=ig&analytics=true"}>
+                  {ch.status.analytics ? "Reconnect YouTube Analytics" : "Connect YouTube Analytics"}
+                </a>
+              </div>
+            )}
             <div className="flex gap-2">
               <a
                 href={`${API_BASE}/api/youtube/auth?channel=${ch.key}`}

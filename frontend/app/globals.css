@@ -26,14 +26,53 @@
 
 @layer utilities {
   .glass-card {
-    @apply bg-slate-900/60 backdrop-blur-xl border border-white/10 shadow-[0_8px_32px_rgba(2,6,23,0.45)];
+    @apply bg-slate-900 border border-white/[.08] shadow-sm;
   }
 
   .glass-card-hover {
-    @apply glass-card transition-all duration-200 hover:bg-slate-900/75 hover:border-white/20;
+    @apply glass-card transition-all duration-200 hover:bg-slate-800 hover:border-white/20;
   }
 
   .brand-gradient-text {
     @apply bg-gradient-to-r from-purple-400 via-indigo-400 to-blue-400 bg-clip-text text-transparent;
   }
+}
+
+@layer base {
+  html { scrollbar-color: #3c3c4a transparent; }
+  body:has(dialog[open]) { overflow: hidden; }
+  :focus-visible { outline: 2px solid #bda8ff; outline-offset: 3px; }
+  button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+  button:disabled { cursor: not-allowed; }
+  input, textarea, select { min-width: 0; max-width: 100%; accent-color: #916bff; }
+  h1, h2 { letter-spacing: -.025em; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  }
+}
+@layer components {
+  .side-link {
+    @apply flex items-center gap-3 rounded-[10px] px-3 py-3 text-[14px] font-medium text-slate-400 transition hover:bg-white/5 hover:text-white;
+  }
+  .side-link[aria-current=page] { @apply bg-purple-500/[.15] text-purple-300; }
+  .primary-button, .secondary-button {
+    @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-[9px] px-3.5 py-2 text-[13px] font-semibold transition disabled:opacity-50;
+  }
+  .primary-button {
+    @apply bg-purple-600 text-white hover:bg-purple-500;
+    box-shadow: inset 0 1px 0 #ffffff30, 0 2px 8px #29147129;
+  }
+  .secondary-button { @apply border border-white/10 bg-white/[.04] text-slate-200 hover:bg-white/10 hover:text-white; }
+  .page-title { @apply text-[26px] font-semibold leading-tight tracking-[-.035em] text-white sm:text-[29px]; }
+  .section-title { @apply text-[18px] font-semibold leading-6 tracking-[-.025em] text-white; }
+}
+main .glass-card { min-width: 0; overflow-wrap: anywhere; }
+main .glass-card :is(button,a).rounded-full { border-radius: 9px; }
+main .glass-card input:focus, main .glass-card textarea:focus, main .glass-card select:focus {
+  border-color: #a78bfa; outline: 2px solid #916bff30; outline-offset: 1px;
+}
+main .glass-card :is(button, input, select, textarea) { max-width: 100%; }
+@media(max-width:639px) {
+  main .glass-card { padding: 16px; }
+  main .glass-card .flex > * { min-width: 0; }
 }

@@ -23,6 +23,7 @@ import {
 import {
   API_BASE,
   aiEditJob,
+  getSchedulerStatus,
   batchCreateJobs,
   captionsJob,
   confirmJob,
@@ -64,6 +65,10 @@ export default function UploadStudioPage() {
 
   // IG-specific controls
   const [igVibe, setIgVibe] = React.useState("auto");
+  const [director, setDirector] = React.useState(false);
+  React.useEffect(() => {
+    getSchedulerStatus().then(({config}) => setDirector(config.ig_edit_style === "auto_director" && config.enable_ai_fx)).catch(() => {});
+  }, []);
   const [igCapMode, setIgCapMode] = React.useState("romanized");
   const [igCapStyle, setIgCapStyle] = React.useState("hormozi");
 
@@ -305,34 +310,34 @@ export default function UploadStudioPage() {
     <div className="w-full space-y-6">
       {/* Header + Separate IG / YouTube Tabs */}
       <div className="glass-card rounded-3xl p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-white">Studio Upload</h1>
+            <h1 className="page-title">Studio</h1>
             <p className="text-sm text-slate-400">
               {isYtTab
-                ? "YouTube 2D / Ghibli Telugu Studio: Script, Voice, Captions, Top Progress Bar, Banner, Subscribe CTA → Channel 2."
-                : "Instagram Reels Studio: AI Effects, Pro Captions, Video Banner, Subscribe CTA → Channel 1."}
+                ? "Create narrated stories with voice, captions and graphics for Channel 2."
+                : "Edit Instagram Reels and prepare Shorts for Channel 1."}
             </p>
           </div>
 
-          <div className="flex rounded-2xl border border-white/10 bg-slate-950/70 p-1 self-start sm:self-auto">
+          <div className="flex shrink-0 rounded-xl border border-white/10 bg-slate-950/70 p-1 self-start lg:self-auto">
             <button
               type="button"
               onClick={() => setTab("ig")}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
                 !isYtTab ? "bg-white text-slate-950" : "text-slate-300 hover:text-white"
               }`}
             >
-              <Instagram className="h-3.5 w-3.5 text-pink-500" /> IG Studio (Channel 1)
+              <Instagram className="h-3.5 w-3.5 text-pink-500" /> Instagram Reels
             </button>
             <button
               type="button"
               onClick={() => setTab("youtube_2d")}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
                 isYtTab ? "bg-white text-slate-950" : "text-slate-300 hover:text-white"
               }`}
             >
-              <Youtube className="h-3.5 w-3.5 text-red-500" /> YouTube 2D / Ghibli (Channel 2)
+              <Youtube className="h-3.5 w-3.5 text-red-500" /> YouTube 2D
             </button>
           </div>
         </div>
@@ -499,6 +504,16 @@ export default function UploadStudioPage() {
                   {/* 1. Separate AI Edits Section */}
                   {job.video_path && !isYtTab && (
                     <div className="rounded-2xl border border-white/10 bg-slate-950/60 p-4 space-y-3">
+                      {director ? (
+                        <div className="space-y-3">
+                          <p className="text-xs text-slate-300">Auto Director edits Instagram uploads from the original clip. It keeps the song and duration. Preview here to use the reviewed render.</p>
+                          <button type="button" disabled={actionBusy === job.id}
+                            onClick={() => runAction(job.id, "Auto Director edit ready", () => aiEditJob(job.id, {vibe:"auto",generate_thumbnail:true}))}
+                            className="rounded-full bg-purple-600 px-4 py-2 text-xs font-semibold text-white">
+                            Preview Auto Director
+                          </button>
+                        </div>
+                      ) : <>
                       <div className="text-xs font-semibold text-pink-300">IG AI Edits (Effects, Captions, Banner, Subscribe)</div>
                       <div className="flex flex-wrap items-center gap-2">
                         <select aria-label="IG Vibe" value={igVibe} onChange={(e) => setIgVibe(e.target.value)} className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
@@ -513,7 +528,7 @@ export default function UploadStudioPage() {
                           type="button"
                           disabled={actionBusy === job.id}
                           onClick={() =>
-                            runAction(job.id, "IG Effects + Banner + Subscribe applied", () =>
+                            runAction(job.id, "Beat-synced edit applied with original audio", () =>
                               aiEditJob(job.id, {
                                 vibe: igVibe,
                                 generate_thumbnail: true,
@@ -526,7 +541,7 @@ export default function UploadStudioPage() {
                           }
                           className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-purple-500 to-pink-500 px-4 py-1.5 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-60"
                         >
-                          <Wand2 className="h-3.5 w-3.5" /> 1-Click: AI Effects + Banner + Subscribe
+                          <Wand2 className="h-3.5 w-3.5" /> Beat Sync + Banner + Subscribe
                         </button>
 
                         <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer">
@@ -590,6 +605,7 @@ export default function UploadStudioPage() {
                           className="w-44 rounded-full border border-white/10 bg-slate-900 px-3 py-1.5 text-xs text-white"
                         />
                       </div>
+                      </>}
                     </div>
                   )}
 

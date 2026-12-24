@@ -16,7 +16,8 @@ from sqlmodel import Session, select
 from app.config import settings
 from app.models import Job, JobStatus, Metadata, YouTubeResult
 from app.services.gemini_pool import get_gemini_keys, run_with_gemini_keys
-from app.services.youtube_upload import YOUTUBE_SCOPES, resolve_credentials_path
+from app.services.youtube_upload import YOUTUBE_SCOPES, RETENTION_SCOPES, analytics_path, resolve_credentials_path
+from app.services.ig_techniques.edit_history import sync_retention, history
 
 logger = logging.getLogger(__name__)
 
@@ -330,7 +331,7 @@ async def sync_youtube_performance(session: Session) -> dict[str, Any]:
 
                 for idx in range(0, len(video_ids), 50):
                     batch = video_ids[idx : idx + 50]
-                    resp = youtube.videos().list(part="statistics", id=",".join(batch)).execute()
+                    resp = youtube.videos().list(part="statistics,snippet,status", id=",".join(batch)).execute()
                     for item in resp.get("items", []):
                         vid = item.get("id")
                         st = item.get("statistics", {})
@@ -361,6 +362,8 @@ async def sync_youtube_performance(session: Session) -> dict[str, Any]:
                         except Exception:
                             pass
                         stats_map[vid] = {
+                            "published": (item.get("snippet") or {}).get("publishedAt")
+                            if (item.get("status") or {}).get("privacyStatus") == "public" else None,
                             "views": views,
                             "likes": likes,
                             "comments": int(st.get("commentCount", 0)),
@@ -372,13 +375,29 @@ async def sync_youtube_performance(session: Session) -> dict[str, Any]:
         return stats_map, channels_map
 
     stats_map, channels_map = await asyncio.to_thread(_fetch_stats)
+    def _fetch_retention():
+        path = analytics_path(settings.TOKENS_DIR)
+        channel = channels_map.get("ig",{}).get("channel_id")
+        if not path.is_file() or not channel or not history(channel):
+            return 0
+        creds = Credentials.from_authorized_user_file(str(path),scopes=RETENTION_SCOPES)
+        if creds.expired and creds.refresh_token:
+            creds.refresh(Request())
+            path.write_text(creds.to_json(),encoding="utf8")
+        service = build("youtubeAnalytics","v2",credentials=creds)
+        return sync_retention(service,channel,stats_map)
+    try:
+        measured = await asyncio.to_thread(_fetch_retention)
+    except Exception as exc:
+        logger.warning("Retention sync unavailable: %s", type(exc).__name__)
+        measured = 0
     payload = {
         "last_synced": datetime.now(timezone.utc).isoformat(),
         "videos": stats_map,
         "channels": channels_map,
     }
     _save_json(_perf_file(), payload)
-    return {"synced": len(stats_map), "channels": channels_map, "last_synced": payload["last_synced"]}
+    return {"synced": len(stats_map), "retention_synced": measured, "channels": channels_map, "last_synced": payload["last_synced"]}
 
 
 async def research_niche_winners(niche: str) -> dict[str, Any]:

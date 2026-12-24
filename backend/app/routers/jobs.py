@@ -17,6 +17,7 @@ from app.services.ai_director import VibeType, _probe_duration, generate_edit_pl
 from app.services.ai_metadata import generate_metadata
 from app.services.caption_gen import CaptionMode, CaptionStyle, generate_video_captions
 from app.services.fx_renderer import render_ai_effects
+from app.services.ig_techniques.edit_history import save_studio
 from app.services.learning_memory import (
     build_learning_context,
     record_editing_choice,
@@ -33,7 +34,8 @@ from app.services.narrator import (
     probe_video_info,
     render_narrated_video,
 )
-from app.services.pipeline import run_pipeline, run_youtube_upload
+from app.services.pipeline import instagram_job, run_pipeline, run_youtube_upload
+from app.services.scheduler import get_scheduler_config
 from app.services.thumbnail_gen import generate_ai_thumbnail
 from app.services.video_editor import OverlayPosition, OverlayStyle, apply_text_overlay
 from app.websocket import ws_manager
@@ -278,6 +280,7 @@ async def add_job_captions(
         "duration": duration,
         "segments": [],
         "captions": captions,
+        "preserve_timeline": True,
         "caption_style": chosen_style,
         "subscribe_cta": False,
     }
@@ -558,6 +561,7 @@ async def add_job_subscribe_cta(
         "segments": [],
         "captions": [],
         "subscribe_cta": True,
+        "preserve_timeline": True,
         "subscribe_text": (payload.subscribe_text or "Subscribe for more").strip()[:36],
     }
     await render_ai_effects(input_path=str(current_path), output_path=str(edited_path), edl=edl)
@@ -618,19 +622,23 @@ async def ai_edit_job(
         shutil.copy2(current_path, original_backup)
 
     meta = job.job_metadata
+    cfg = get_scheduler_config()
+    auto = (instagram_job(job.instagram_url) and cfg.get("ig_edit_style") == "auto_director"
+            and cfg.get("enable_ai_fx", True) and payload.enabled_effects is None)
     edl = await generate_edit_plan(
         video_path=str(original_backup),
         ig_caption=(meta.ig_caption if meta else "") or "",
         vibe=payload.vibe,
         api_key=settings.GEMINI_API_KEY,
         enabled_effects=payload.enabled_effects,
+        ig_edit_style="auto_director" if auto else ("auto" if payload.enabled_effects is None else None),
         learning_context=build_learning_context(session),
     )
 
-    if payload.hook_text_override and payload.hook_text_override.strip():
+    if not auto and payload.hook_text_override and payload.hook_text_override.strip():
         edl["hook_text"] = payload.hook_text_override.strip()[:60]
 
-    if payload.captions_enabled:
+    if payload.captions_enabled and not auto:
         cap_res = await generate_video_captions(
             video_path=str(original_backup),
             duration=float(edl.get("duration", 15.0)),
@@ -641,10 +649,14 @@ async def ai_edit_job(
     else:
         edl["captions"] = []
 
-    edl["subscribe_cta"] = payload.subscribe_cta
+    edl["subscribe_cta"] = payload.subscribe_cta and not auto
     edl["subscribe_text"] = (payload.subscribe_text or "Subscribe for more").strip()[:36]
-    edl["mirror_horizontal"] = bool(payload.mirror_horizontal)
-    edl["render_hook_banner"] = bool(payload.render_hook_banner and edl.get("hook_text"))
+    edl["mirror_horizontal"] = bool(payload.mirror_horizontal or (auto and cfg.get("ig_mirror_flip")))
+    edl["preserve_timeline"] = True
+    edl["render_hook_banner"] = bool(
+        not auto and payload.render_hook_banner and edl.get("hook_text")
+        and (payload.hook_text_override or not edl.get("suppress_hook_banner"))
+    )
 
     record_editing_choice(
         vibe=edl.get("vibe"),
@@ -653,23 +665,26 @@ async def ai_edit_job(
     )
 
     ts = int(asyncio.get_running_loop().time() * 1000)
-    edited_path = current_path.parent / f"edited_{ts}{current_path.suffix}"
-    for old in current_path.parent.glob("edited_*"):
-        with suppress(OSError):
-            old.unlink()
-
+    prefix = "directed" if auto else "edited"
+    edited_path = current_path.parent / f"{prefix}_{ts}{current_path.suffix}"
     try:
         await render_ai_effects(
             input_path=str(original_backup),
             output_path=str(edited_path),
             edl=edl,
         )
+        if auto:
+            save_studio(edited_path,edl)
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"FX render failed: {exc}",
         ) from exc
 
+    for old in current_path.parent.glob("edited_*"):
+        if old != edited_path:
+            with suppress(OSError):
+                old.unlink()
     job.video_path = str(edited_path)
 
     if payload.generate_thumbnail:

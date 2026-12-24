@@ -440,6 +440,8 @@ def analyze_ig_video(
     prev_gray = None
     scene_cuts: list[float] = []
     motion_vals: list[float] = []
+    motion_samples: list[tuple[float, float]] = []
+    opening_saturation = []
     frame_idx = 0
 
     while True:
@@ -453,6 +455,8 @@ def analyze_ig_video(
             ts = frame_idx / fps
             small = cv2.resize(raw, (160, 284), interpolation=cv2.INTER_AREA)
             hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+            if ts < 1:
+                opening_saturation.append(float(hsv[:, :, 1].mean()))
             hist = cv2.calcHist([hsv], [0, 1], None, [16, 16], [0, 180, 0, 256])
             cv2.normalize(hist, hist)
             gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
@@ -463,6 +467,8 @@ def analyze_ig_video(
                 motion_vals.append(diff_m)
                 if corr < 0.62 and (not scene_cuts or (ts - scene_cuts[-1]) >= 0.75):
                     scene_cuts.append(round(ts, 2))
+                elif corr >= 0.62:
+                    motion_samples.append((diff_m, round(ts - sample_step / (2 * fps), 3)))
             prev_hist = hist
             prev_gray = gray
         frame_idx += 1
@@ -585,8 +591,8 @@ def analyze_ig_video(
         # Snap freeze timestamp gently to a nearby beat peak if inside same shot
         freeze_ts = float(b_info["ts"])
         containing_shot = next(((s0, s1) for s0, s1 in shots if s0 <= freeze_ts <= s1), (0.0, duration))
-        for p in peaks:
-            if abs(p - freeze_ts) <= 0.40 and (containing_shot[0] + 0.35) <= p <= min(containing_shot[1] - 0.35, duration - 1.0):
+        for p in sorted(peaks, key=lambda beat: abs(beat - freeze_ts)):
+            if abs(p - freeze_ts) <= 0.25 and containing_shot[0] + 0.35 <= p <= containing_shot[1] - 0.9:
                 freeze_ts = round(p, 2)
                 break
         palette = _pick_outfit_palette(
@@ -643,6 +649,12 @@ def analyze_ig_video(
         "vanishing_y": vy_norm,
     }
 
+    motion_peaks = []
+    for movement, timestamp in sorted(motion_samples, reverse=True):
+        if movement > 2 and all(abs(timestamp - t) > 1.1 for t in motion_peaks):
+            motion_peaks.append(timestamp)
+        if len(motion_peaks) >= 8:
+            break
     avg_motion = float(np.mean(motion_vals)) if motion_vals else 0.0
     motion_pace = "slow" if avg_motion < 6.5 else ("medium" if avg_motion < 14.0 else "fast")
 
@@ -662,4 +674,6 @@ def analyze_ig_video(
         "palette": palette,
         "motion_pace": motion_pace,
         "avg_motion": round(avg_motion, 2),
+        "motion_peaks": motion_peaks,
+        "opening_saturation": float(np.mean(opening_saturation)) if opening_saturation else 0,
     }

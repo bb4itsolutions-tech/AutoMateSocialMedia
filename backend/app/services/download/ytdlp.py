@@ -61,6 +61,8 @@ async def ytdlp_download(
     url: str,
     output_dir: str,
     progress_callback: Optional[Callable[[float], Any]] = None,
+    *,
+    reference_visual_only: bool = False,
 ) -> dict[str, Any]:
     """Download a video and extract metadata using the yt-dlp Python API."""
     output_path = Path(output_dir)
@@ -79,6 +81,8 @@ async def ytdlp_download(
         if status == "downloading":
             total = data.get("total_bytes") or data.get("total_bytes_estimate") or 0
             downloaded = data.get("downloaded_bytes") or 0
+            if reference_visual_only and max(total, downloaded) > 150*1024*1024:
+                raise ValueError("Reference exceeds 150 MB.")
             if total > 0:
                 pct = min(99.0, round((downloaded / total) * 100.0, 1))
                 _emit_progress(pct)
@@ -101,6 +105,14 @@ async def ytdlp_download(
         "no_warnings": True,
         "progress_hooks": [_progress_hook],
     }
+    if reference_visual_only:
+        # No merged stream or audio fallback. Keep references out of the publishing library.
+        ydl_opts.update({
+            "format": "bestvideo[acodec=none][height<=1920]/bestvideo[acodec=none]",
+            "outtmpl": str(output_path / "reference.%(ext)s"),
+            "writethumbnail": False, "max_filesize": 150*1024*1024, "playlistend": 1,
+            "socket_timeout": 15, "retries": 1, "extractor_retries": 1,
+        })
 
     def _create_cookie_file() -> Optional[Path]:
         raw_sid = (settings.INSTAGRAM_SESSION_ID or "").strip()

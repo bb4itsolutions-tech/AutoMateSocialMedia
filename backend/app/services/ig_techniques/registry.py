@@ -39,12 +39,12 @@ TECHNIQUE_REGISTRY: dict[str, TechniqueSpec] = {
             "Pauses on the sharpest solo pose, cuts out the subject with a crisp white "
             "paper-sticker border, swaps the backdrop to an outfit-matched textured scrapbook "
             "collage with floating cutout stars, eases the cutout scale up/down, adds a tilted "
-            "editorial title sticker in open negative space, and extends video length smoothly."
+            "editorial title sticker in open negative space, and fades back into the live shot on its original timeline."
         ),
         fits=("solo_full_body", "solo_mid"),
         avoids=("group", "occluded", "closeup", "empty"),
         min_duration=3.5,
-        adds_duration_sec=2.4,
+        adds_duration_sec=0.0,
     ),
     "depth_lyrics_tunnel": TechniqueSpec(
         id="depth_lyrics_tunnel",
@@ -325,7 +325,11 @@ def select_ig_technique(
 
     # Build concrete plan for Technique #1 (`scrapbook_freeze`)
     if chosen_spec.id == "scrapbook_freeze" and best_freeze is not None:
-        freeze_dur = 2.6 if duration < 13.0 else (2.2 if duration < 18.0 else 1.9)
+        at = float(best_freeze["ts"])
+        shot_end = next((cut for cut in analysis.get("scene_cuts", []) if cut > at), duration)
+        freeze_dur = min(0.84, shot_end - at - 0.05)
+        if freeze_dur < 0.55 or (style_key == "auto" and analysis.get("motion_pace") == "fast"):
+            return _clean_result("Kept the subject moving through the beat.")
         clean_badge = ""
         if gemini_badge_text:
             raw_b = re.sub(r"[^A-Za-z0-9\s]", " ", gemini_badge_text).strip().upper()
@@ -350,10 +354,10 @@ def select_ig_technique(
             "reason": reason,
             "freeze_inserts": [freeze_insert],
             "depth_lyrics": None,
-            "suppress_hook_banner": False,
+            "suppress_hook_banner": True,
             "palette": palette,
             "badge_text": clean_badge,
-            "adds_duration_sec": freeze_dur,
+            "adds_duration_sec": 0.0,
         }
 
     # Build concrete plan for Technique #2 (`depth_lyrics_tunnel`)

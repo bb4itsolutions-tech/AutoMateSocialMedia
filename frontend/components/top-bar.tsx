@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   Plus,
   Search,
+  AudioLines,
   Square,
   Upload,
   Youtube,
@@ -28,7 +29,7 @@ const QUICK_COMMANDS = [
   { label: "Schedule — Auto-pilot, waiting, scheduled & review", href: "/schedule", keywords: "schedule queue waiting review autopilot" },
   { label: "Library — Scrape channels & local videos", href: "/library", keywords: "library videos scraper download" },
   { label: "Studio — Manual video edit & upload", href: "/upload", keywords: "studio upload dub edit" },
-  { label: "Lab — Scorecard, experiments & drama lab", href: "/lab", keywords: "lab experiments test" },
+  { label: "Lab — Scorecard, experiments & drama lab", href: "/lab", keywords: "lab experiments test instagram reference director" },
   { label: "Settings — Channels, keys & providers", href: "/settings", keywords: "settings keys youtube oauth" },
 ];
 
@@ -38,7 +39,7 @@ export function TopBar() {
   const [quota, setQuota] = React.useState<GeminiQuotaStatus | null>(null);
   const [jobs, setJobs] = React.useState<Job[]>([]);
   const [ytConnected, setYtConnected] = React.useState<boolean | null>(null);
-  const [ytChannelName, setYtChannelName] = React.useState<string>("YT 2D");
+  const [ytChannelName, setYtChannelName] = React.useState<string>("Channels");
 
   const [addOpen, setAddOpen] = React.useState(false);
   const [addUrl, setAddUrl] = React.useState("");
@@ -51,10 +52,11 @@ export function TopBar() {
   const refresh = React.useCallback(() => {
     getGeminiQuota(false).then(setQuota).catch(() => {});
     getJobs().then(setJobs).catch(() => {});
-    getYouTubeStatus("youtube_2d")
+    getYouTubeStatus()
       .then((res) => {
-        setYtConnected(Boolean(res?.connected));
-        if (res?.channel_title) setYtChannelName(String(res.channel_title));
+        const channel = res.channels?.ig?.connected ? res.channels.ig : res.channels?.youtube_2d;
+        setYtConnected(Boolean(channel?.connected));
+        setYtChannelName(channel?.channel_name || "Channels");
       })
       .catch(() => setYtConnected(false));
   }, []);
@@ -110,39 +112,20 @@ export function TopBar() {
 
   return (
     <>
-      <header className="sticky top-0 z-30 h-12 border-b border-white/10 bg-slate-950/85 backdrop-blur-md">
-        <div className="flex h-full items-center justify-between gap-2 px-4 sm:px-5 lg:px-6">
-          <div className="flex items-center gap-2 pl-9 lg:pl-0">
-            <button
-              type="button"
-              onClick={() => setAddOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-purple-600 px-3 py-1 text-xs font-semibold text-white hover:bg-purple-500 transition"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add video
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setCmdQuery("");
-                setCmdOpen(true);
-              }}
-              className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-slate-900/90 px-3 py-1 text-xs text-slate-300 hover:border-white/25 hover:text-white transition"
-            >
-              <Search className="h-3.5 w-3.5 text-slate-400" />
-              <span className="hidden sm:inline">Jump to...</span>
-              <kbd className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-mono text-slate-300">
-                Ctrl+K
-              </kbd>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2 text-xs">
+      <header className="sticky top-0 z-30 border-b border-white/[.08] bg-slate-950/90 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-[1600px] items-center gap-3 px-4 sm:px-6 lg:px-7 xl:px-9">
+          <button type="button" onClick={() => { setCmdQuery(""); setCmdOpen(true); }}
+            aria-label="Search pages and videos"
+            className="ml-9 flex h-9 items-center gap-2.5 rounded-lg border border-white/[.09] bg-white/[.03] px-2.5 text-[13px] text-slate-400 transition hover:border-white/25 sm:w-64 lg:ml-0 xl:w-80">
+            <Search size={16} />
+            <span className="hidden sm:inline">Search pages and videos</span>
+            <kbd className="ml-auto hidden rounded border border-white/10 px-1.5 py-0.5 font-sans text-[10px] xl:block">Ctrl K</kbd>
+          </button>
+          <div className="ml-auto flex min-w-0 items-center gap-2 text-xs sm:gap-4">
             {activeJob && (
               <div className="inline-flex items-center gap-2 rounded-full border border-blue-500/35 bg-blue-500/15 px-2.5 py-1 text-blue-200">
                 <span className="h-2 w-2 rounded-full bg-blue-400 animate-pulse" />
-                <span className="max-w-[150px] truncate">
+                <span className="max-w-[44px] truncate md:max-w-[140px]">
                   {activeJob.status.replace("_", " ")} ({Math.round(activeJob.progress || 0)}%)
                 </span>
                 <button
@@ -163,25 +146,18 @@ export function TopBar() {
               </div>
             )}
 
-            <div className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-900/80 px-2.5 py-1 text-[11px] text-slate-300">
-              <span>Voice left:</span>
-              <strong className="font-mono text-white">{voiceLeft ?? "—"}</strong>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => router.push("/settings")}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
-                ytConnected
-                  ? "border-red-500/30 bg-red-500/10 text-red-200 hover:bg-red-500/20"
-                  : "border-amber-500/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
-              }`}
-              title="YouTube OAuth connection"
-            >
-              <Youtube className="h-3.5 w-3.5 text-red-400" />
-              <span className="max-w-[130px] truncate">
-                {ytConnected === false ? "Connect Channel" : ytChannelName}
-              </span>
+            <span className="hidden items-center gap-2 text-slate-400 xl:flex" title="Voice generations remaining">
+              <AudioLines size={16}/> {voiceLeft ?? "—"} voice credits
+            </span>
+            <button type="button" onClick={() => router.push("/settings")}
+              className={"min-w-0 items-center gap-2 text-[13px] font-medium text-slate-200 hover:text-white "+(activeJob ? "hidden lg:flex" : "flex")}
+              title="Channel settings">
+              <Youtube size={19} className="shrink-0 text-red-400"/>
+              <span className="max-w-[142px] truncate">{ytConnected === false ? "Connect channel" : ytChannelName}</span>
+              {ytConnected && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"/>}
+            </button>
+            <button type="button" onClick={() => setAddOpen(true)} className="primary-button shrink-0">
+              <Plus size={17}/>Add video
             </button>
           </div>
         </div>
@@ -190,12 +166,12 @@ export function TopBar() {
       {/* Add Video Modal */}
       {addOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-900 p-5 shadow-2xl space-y-4">
+          <div role="dialog" aria-modal="true" aria-label="Add video" className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-900 p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-white">Add video</h2>
               <button
                 type="button"
-                onClick={() => setAddOpen(false)}
+                aria-label="Close" onClick={() => setAddOpen(false)}
                 className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
               >
                 <X className="h-4 w-4" />

@@ -12,7 +12,7 @@ from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
 
 from app.config import settings
-from app.services.youtube_upload import YOUTUBE_SCOPES, resolve_credentials_path
+from app.services.youtube_upload import YOUTUBE_SCOPES, RETENTION_SCOPES, analytics_path, resolve_credentials_path
 
 router = APIRouter(prefix="/api/youtube", tags=["youtube"])
 
@@ -104,24 +104,28 @@ def _fetch_channel_info(creds: Credentials) -> dict[str, Any]:
 def youtube_auth(
     mode: Optional[str] = Query(default=None),
     channel: Optional[str] = Query(default="ig"),
+    analytics: bool = Query(default=False),
 ) -> Any:
     """Generate Google OAuth URL for a specific channel slot ('ig' or 'youtube_2d')."""
     _cleanup_expired_states()
     slot = _normalize_slot(channel)
+    if analytics and (slot != "ig" or not _load_channels_meta().get("ig",{}).get("channel_id")):
+        raise HTTPException(400, "Connect your Instagram Reels channel first.")
     client_config = _build_client_config(slot)
 
     flow = Flow.from_client_config(
         client_config=client_config,
-        scopes=YOUTUBE_SCOPES,
+        scopes=RETENTION_SCOPES if analytics else YOUTUBE_SCOPES,
         redirect_uri=settings.YOUTUBE_REDIRECT_URI,
     )
     auth_url, state = flow.authorization_url(
         access_type="offline",
-        include_granted_scopes="true",
+        include_granted_scopes="false" if analytics else "true",
         prompt="consent select_account",
     )
 
     _oauth_states[state] = {
+        "analytics": analytics,
         "code_verifier": getattr(flow, "code_verifier", None),
         "channel_slot": slot,
         "created_at": datetime.now(timezone.utc),
@@ -151,17 +155,18 @@ async def youtube_callback(
             detail="Missing authorization 'code' parameter",
         )
 
-    slot = "ig"
-    code_verifier: Optional[str] = None
-    if state and state in _oauth_states:
-        state_entry = _oauth_states.pop(state)
-        slot = state_entry.get("channel_slot", "ig")
-        code_verifier = state_entry.get("code_verifier")
+    _cleanup_expired_states()
+    if not state or state not in _oauth_states:
+        raise HTTPException(400, "Connection expired. Please reconnect from Settings.")
+    state_entry = _oauth_states.pop(state)
+    slot = state_entry["channel_slot"]
+    analytics = state_entry.get("analytics",False)
+    code_verifier = state_entry.get("code_verifier")
 
     client_config = _build_client_config(slot)
     flow = Flow.from_client_config(
         client_config=client_config,
-        scopes=YOUTUBE_SCOPES,
+        scopes=RETENTION_SCOPES if analytics else YOUTUBE_SCOPES,
         state=state,
         redirect_uri=settings.YOUTUBE_REDIRECT_URI,
     )
@@ -176,12 +181,24 @@ async def youtube_callback(
             detail=f"Failed to exchange authorization code for tokens: {exc}",
         ) from exc
 
+    if analytics:
+        ch_info = await asyncio.to_thread(_fetch_channel_info, flow.credentials)
+        expected = _load_channels_meta().get("ig",{}).get("channel_id")
+        if not expected or ch_info.get("channel_id") != expected:
+            raise HTTPException(400,"Select the connected Instagram Reels channel for analytics.")
+        granted = flow.credentials.granted_scopes or flow.credentials.scopes or []
+        if not set(RETENTION_SCOPES).issubset(granted):
+            raise HTTPException(400,"YouTube Analytics permission was not granted.")
+        analytics_path(settings.TOKENS_DIR).write_text(flow.credentials.to_json(),encoding="utf8")
+        return JSONResponse({"status":"connected","message":"Retention learning connected. Return to the app."})
     creds_file = resolve_credentials_path(settings.TOKENS_DIR, slot)
     creds_file.parent.mkdir(parents=True, exist_ok=True)
     creds_file.write_text(flow.credentials.to_json(), encoding="utf-8")
 
     ch_info = await asyncio.to_thread(_fetch_channel_info, flow.credentials)
     if ch_info:
+        if slot == "ig" and ch_info.get("channel_id") != _load_channels_meta().get("ig",{}).get("channel_id"):
+            analytics_path(settings.TOKENS_DIR).unlink(missing_ok=True)
         _save_channel_meta(slot, ch_info)
 
     return JSONResponse(
@@ -212,6 +229,7 @@ def _slot_status(slot: str, meta_map: dict[str, dict[str, Any]]) -> dict[str, An
                 meta = fetched
         return {
             "connected": connected,
+            "analytics": slot == "ig" and analytics_path(settings.TOKENS_DIR).is_file(),
             "channel_name": meta.get("channel_name"),
             "channel_id": meta.get("channel_id"),
             "expired": bool(creds.expired),
@@ -242,6 +260,8 @@ def youtube_disconnect(channel: Optional[str] = Query(default="ig")) -> dict[str
     creds_file = resolve_credentials_path(settings.TOKENS_DIR, slot)
     if creds_file.is_file():
         creds_file.unlink()
+    if slot == "ig":
+        analytics_path(settings.TOKENS_DIR).unlink(missing_ok=True)
     meta = _load_channels_meta()
     meta.pop(slot, None)
     _channels_meta_path().write_text(json.dumps(meta, indent=2), encoding="utf-8")

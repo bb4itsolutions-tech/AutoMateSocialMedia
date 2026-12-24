@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from sqlmodel import Session
 
 from app.database import get_session
+from app.routers import reference_lab
 from app.services.lab_studio import (
     LAB_VOICE_PRESETS,
     _lab_previews_dir,
@@ -48,6 +49,7 @@ from app.services.evaluator.runner import (
 )
 
 router = APIRouter(prefix="/api/lab", tags=["lab"])
+router.include_router(reference_lab.router)
 
 
 class AnalyzeUrlRequest(BaseModel):

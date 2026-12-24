@@ -24,6 +24,9 @@ import {
   getLibrary,
   getLibraryAccounts,
   previewEditLibraryItem,
+  motionStyles,
+  type MotionStyle,
+  type PreviewScene,
   scrapeAccountVideos,
   sendLibraryToJob,
   uploadLibraryNow,
@@ -46,6 +49,12 @@ export default function LibraryPage() {
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = React.useState<string>("Video Preview");
   const [previewBusy, setPreviewBusy] = React.useState<string | null>(null);
+  const [previewStyle, setPreviewStyle] = React.useState<MotionStyle | "">("auto_director");
+  const [previewReason, setPreviewReason] = React.useState("");
+  const [previewScenes, setPreviewScenes] = React.useState<PreviewScene[]>([]);
+  const [currentShot, setCurrentShot] = React.useState(0);
+  const player = React.useRef<HTMLVideoElement>(null);
+  const [refrain, setRefrain] = React.useState("");
 
   // Account / Channel Scraper Browser
   const [scrapeInput, setScrapeInput] = React.useState("");
@@ -164,11 +173,11 @@ export default function LibraryPage() {
   return (
     <div className="w-full space-y-4">
       {/* Compact Header */}
-      <div className="glass-card rounded-2xl p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-white">Library &amp; Scraper</h1>
-          <p className="text-xs text-slate-400">
-            Scrape channels, download URLs or local MP4s, and manage your local video vault.
+          <h1 className="page-title">Library</h1>
+          <p className="mt-1.5 text-sm text-slate-400">
+            Import videos from channels, links or local files.
           </p>
         </div>
 
@@ -224,7 +233,7 @@ export default function LibraryPage() {
         <section className="lg:col-span-7 glass-card rounded-2xl p-4 space-y-3">
           <div>
             <h2 className="text-sm font-semibold text-white">
-              {isYt ? "Browse YouTube Channel / Playlist" : "Scrape Instagram Account Reels"}
+              {isYt ? "Browse a channel or playlist" : "Import Instagram Reels"}
             </h2>
             <p className="text-[11px] text-slate-400">
               {isYt
@@ -239,7 +248,8 @@ export default function LibraryPage() {
               value={scrapeInput}
               onChange={(e) => setScrapeInput(e.target.value)}
               placeholder={isYt ? "@channelhandle or playlist URL..." : "@username or instagram.com/username"}
-              className="flex-1 min-w-[180px] h-9 rounded-full border border-white/10 bg-slate-950/70 px-3.5 text-xs text-white"
+              aria-label="Channel or profile URL"
+              className="flex-1 basis-full sm:basis-[180px] h-9 rounded-lg border border-white/10 bg-slate-950/70 px-3.5 text-xs text-white"
             />
             {isYt && (
               <select
@@ -327,7 +337,7 @@ export default function LibraryPage() {
 
         <section className="lg:col-span-5 glass-card rounded-2xl p-4 space-y-3">
           <div>
-            <h2 className="text-sm font-semibold text-white">Batch Download URLs</h2>
+            <h2 className="text-sm font-semibold text-white">Download from links</h2>
             <p className="text-[11px] text-slate-400">
               Paste one or more Reel / Short links (one per line) to save straight into your library.
             </p>
@@ -376,6 +386,35 @@ export default function LibraryPage() {
         </section>
       </div>
 
+      {!isYt && (
+        <div className="glass-card rounded-2xl flex flex-wrap items-center gap-2 p-3">
+          <span className="text-xs font-semibold text-white">Preview style</span>
+          {([...Object.keys(motionStyles), ""] as Array<MotionStyle | "">).map(style => (
+            <button
+              type="button"
+              key={style}
+              disabled={!!previewBusy}
+              aria-pressed={previewStyle === style}
+              onClick={() => setPreviewStyle(style)}
+              className={previewStyle === style
+                ? "rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-slate-900"
+                : "rounded-full bg-white/5 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10"}
+            >
+              {style ? motionStyles[style] : "Schedule settings"}
+            </button>
+          ))}
+          {(previewStyle === "music_video" || previewStyle === "orbit_3d") && (
+            <input value={refrain} onChange={e => setRefrain(e.target.value)}
+              aria-label="Optional refrain" placeholder="Refrain (optional)" maxLength={10}
+              className="w-36 rounded-lg border border-white/10 bg-slate-950 px-2 py-1.5 text-xs text-white" />
+          )}
+          <span className="text-[11px] text-slate-400">
+            {previewStyle === "auto_director" && "Chooses shots from movement, framing and the song. "}
+            Select Preview on a clip below. The queue stays unchanged.
+          </span>
+        </div>
+      )}
+
       {/* Inline AI Preview Modal/Bar */}
       {previewUrl && (
         <div className="glass-card rounded-2xl p-4 space-y-2.5">
@@ -389,13 +428,42 @@ export default function LibraryPage() {
               Close
             </button>
           </div>
+          {previewReason && <p className="text-xs text-slate-300">{previewReason}</p>}
           <video
+            ref={player}
             key={previewUrl}
             src={`${API_BASE}${previewUrl}`}
+            onTimeUpdate={e => {
+              const t = e.currentTarget.currentTime;
+              setCurrentShot(previewScenes.findIndex(scene => scene.start <= t && scene.end > t));
+            }}
             controls
             autoPlay
-            className="w-full max-h-[380px] rounded-xl bg-black object-contain"
+            loop
+            className="w-full max-h-[64vh] rounded-xl bg-black object-contain"
           />
+          {!!previewScenes.length && (
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>Jump to a shot</span>
+                <span>Original audio and duration verified</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {previewScenes.map((scene, index) => (
+                  <button key={scene.start} type="button" aria-pressed={currentShot === index}
+                    onClick={() => {
+                      if (player.current) player.current.currentTime = scene.start + Math.min(.05, (scene.end - scene.start) / 2);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1.5 text-left text-xs ${currentShot === index
+                      ? "border-cyan-300/50 bg-cyan-300/15 text-cyan-100"
+                      : "border-white/10 text-slate-200 hover:bg-white/10"}`}>
+                    <span className="mr-1.5 tabular-nums text-slate-400">{scene.start.toFixed(2)}s</span>{scene.name}
+                    <span className="block text-[10px] text-slate-400">{scene.cue}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -403,7 +471,7 @@ export default function LibraryPage() {
       <section className="glass-card rounded-2xl p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-sm font-semibold text-white">Local Library ({libVisible.length})</h2>
+            <h2 className="section-title">Local library ({libVisible.length})</h2>
             <select
               aria-label="Filter by account"
               value={accountFilter}
@@ -452,7 +520,7 @@ export default function LibraryPage() {
                     <video
                       src={`${API_BASE}${item.media_url}`}
                       poster={item.thumbnail_url ? `${API_BASE}${item.thumbnail_url}` : undefined}
-                      preload="metadata"
+                      preload={item.thumbnail_url ? "none" : "metadata"}
                       controls
                       playsInline
                       className="w-full h-full object-cover"
@@ -479,21 +547,33 @@ export default function LibraryPage() {
                 <div className="flex flex-wrap items-center gap-1 pt-1.5 border-t border-white/5 mt-auto">
                   <button
                     type="button"
-                    disabled={previewBusy === item.id}
+                    disabled={!!previewBusy}
                     onClick={async () => {
                       setPreviewBusy(item.id);
                       try {
-                        const res = await previewEditLibraryItem(item.id);
-                        const techLabel = res.technique === "scrapbook_freeze"
-                          ? `Scrapbook Freeze (+${(res.adds_duration_sec || 0).toFixed(1)}s${res.palette ? ` · ${res.palette}` : ""})`
+                        const manualLyrics = previewStyle === "music_video" || previewStyle === "orbit_3d";
+                        const res = await previewEditLibraryItem(item.id, (!isYt && previewStyle) || undefined, manualLyrics ? refrain : "");
+                        const techLabel = motionStyles[res.technique as MotionStyle] ?? (res.technique === "reference_montage"
+                          ? "Reference Montage"
+                          : res.technique === "portrait_film"
+                          ? "Portrait Film"
+                          : res.technique === "scrapbook_freeze"
+                          ? "Scrapbook Freeze"
                           : res.technique === "depth_lyrics_tunnel"
                             ? "3D Depth Lyrics"
-                            : "Clean Cinematic";
-                        setPreviewTitle(`AI Preview [${techLabel}]: ${item.title || item.filename || item.id}`);
-                        setPreviewUrl(`${res.preview_url}?t=${Date.now()}`);
+                            : "Clean Cinematic");
+                        const times = res.beat_times ?? [];
+                        const rhythm = times.length ? " · " + times.length + (times.length === 1 ? " beat accent" : " beat accents") : "";
+                        setPreviewTitle(`AI Preview [${techLabel}${rhythm}]: ${item.title || item.filename || item.id}`);
+                        setPreviewScenes(res.scenes ?? []);
+                        setCurrentShot(0);
+                        setPreviewReason(res.reason ?? "");
+                        setPreviewUrl(res.preview_url + (res.preview_url.includes("?") ? "&" : "?") + "t=" + Date.now());
                         if (res.reason) {
-                          toast({ title: `Applied ${techLabel}`, description: res.reason });
+                          toast({ title: techLabel, description: res.reason });
                         }
+                      } catch (error) {
+                        toast({ title: "Preview failed", description: error instanceof Error ? error.message : "Check the source video and retry." });
                       } finally {
                         setPreviewBusy(null);
                       }
@@ -501,7 +581,7 @@ export default function LibraryPage() {
                     className="inline-flex items-center gap-1 rounded-md bg-white/5 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-white/15"
                     title="Render AI Edit Preview"
                   >
-                    <Eye className="h-3 w-3" /> Preview
+                    <Eye className="h-3 w-3" /> {previewBusy === item.id ? "Rendering..." : "Preview"}
                   </button>
 
                   <button

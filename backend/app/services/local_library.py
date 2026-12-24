@@ -470,18 +470,18 @@ def delete_library_item(item_id: str) -> bool:
     return deleted_any
 
 
-def save_uploaded_local_file(filename: str, file_obj: Any) -> dict[str, Any]:
-    """Save an uploaded local video file into data/library/local/."""
+def save_uploaded_local_file(filename: str, file_obj: Any, platform: str = "local") -> dict[str, Any]:
+    """Keep local imports in the workflow selected by the uploader."""
     item_id = str(uuid.uuid4())[:12]
     ext = Path(filename or "video.mp4").suffix.lower() or ".mp4"
-    dest_dir = _item_dir("local")
+    dest_dir = _item_dir(platform, "local") if platform != "local" else _item_dir("local")
     dest = dest_dir / f"{item_id}{ext}"
     with dest.open("wb") as out:
         shutil.copyfileobj(file_obj, out)
 
     entry = {
         "id": item_id,
-        "source": "local_upload",
+        "source": platform if platform != "local" else "local_upload",
         "instagram_url": None,
         "shortcode": None,
         "video_path": str(dest),

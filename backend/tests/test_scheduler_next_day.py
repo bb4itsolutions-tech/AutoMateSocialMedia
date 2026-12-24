@@ -1,6 +1,8 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 import json
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -96,6 +98,47 @@ class TestNextDayScheduler(unittest.TestCase):
         next_two = [x["publish_at_local"] for x in added[5:]]
         expected_day_after = [f"{day_after} {t}" for t in scheduler.DEFAULT_TIME_SLOTS[:2]]
         self.assertEqual(next_two, expected_day_after)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg required")
+    def test_ig_upload_receives_verified_edit_with_original_audio(self) -> None:
+        self._check_ig_render("auto", "beat_glide")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg required")
+    def test_auto_director_upload_receives_verified_edit(self) -> None:
+        self._check_ig_render("auto_director", "reveal")
+
+    def _check_ig_render(self, mode, expected_effect):
+        from app.services.fx_renderer import verify_original_timeline
+
+        scheduler.update_scheduler_config({"ig_autopilot_enabled": True, "enable_ai_fx": True, "ig_edit_style": mode})
+        original = self._add_lib_video("beat_test")["video_path"]
+        subprocess.run([
+            "ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=24:d=3",
+            "-f", "lavfi", "-i", "aevalsrc=sin(2*PI*440*t)*lt(mod(t\\,0.5)\\,0.08):d=3",
+            "-c:v", "libx264", "-c:a", "aac", original,
+        ], check=True, stdin=subprocess.DEVNULL)
+        scheduler.create_schedule_batch(item_ids=["beat_test"], per_day=5)
+
+        async def fake_upload(**kwargs):
+            rendered = kwargs["video_path"]
+            self.assertNotEqual(original, rendered)
+            self.assertNotEqual(Path(original).read_bytes(), Path(rendered).read_bytes())
+            verify_original_timeline(original, rendered)
+            return {"youtube_url": "https://youtu.be/test", "channel_id": "ch1"}
+
+        with (
+            patch("app.services.ai_director.get_gemini_keys", return_value=[]),
+            patch("app.services.ig_techniques.analyze_ig_video", return_value={"primary_framing": "closeup"}),
+            patch.object(scheduler, "generate_ai_thumbnail", new=AsyncMock()),
+            patch.object(scheduler, "generate_metadata", new=AsyncMock(return_value={"ai_title": "Test", "ai_description": "", "ai_tags": []})),
+            patch.object(scheduler, "upload_to_youtube", new=AsyncMock(side_effect=fake_upload)) as upload,
+            patch.object(scheduler, "record_job_edit_recipe") as recipe,
+            patch.object(scheduler, "find_manual_uploaded_job", return_value=None),
+            patch.object(scheduler, "build_learning_context", return_value=""),
+        ):
+            self.assertEqual(asyncio.run(scheduler.process_due_scheduled_uploads()), 1)
+            upload.assert_awaited_once()
+            self.assertIn(expected_effect, recipe.call_args.kwargs["effects"])
 
     def test_steady_state_uploads_full_5_for_tomorrow_and_stops(self) -> None:
         _, tomorrow, _ = self._local_today_tomorrow()

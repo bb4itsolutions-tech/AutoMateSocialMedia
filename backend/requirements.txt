@@ -21,4 +21,5 @@ edge-tts
 nudenet
 imageio-ffmpeg
 scenedetect
+av>=14
 faster-whisper

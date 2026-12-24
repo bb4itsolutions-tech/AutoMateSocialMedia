@@ -2,10 +2,10 @@ import asyncio
 from contextlib import suppress
 from pathlib import Path
 import shutil
-from typing import Optional
+from typing import Literal, Optional
 import uuid
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session
@@ -120,14 +120,15 @@ async def download_urls_to_library(payload: LibraryDownloadRequest) -> dict:
 
 
 @router.post("/upload-file")
-async def upload_local_video_file(file: UploadFile = File(...)) -> dict:
+async def upload_local_video_file(file: UploadFile = File(...),
+                                  platform: Literal["instagram", "youtube", "local"] = Form("local")) -> dict:
     """Upload a local video file (.mp4/.mov/.webm) from PC into data/library/."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="Missing filename.")
     ext = Path(file.filename).suffix.lower()
     if ext not in {".mp4", ".mov", ".webm", ".mkv"}:
         raise HTTPException(status_code=400, detail="Only .mp4, .mov, .webm, .mkv files are supported.")
-    return save_uploaded_local_file(file.filename, file.file)
+    return save_uploaded_local_file(file.filename, file.file, platform)
 
 
 @router.post("/{item_id}/to-job", response_model=JobRead, status_code=status.HTTP_201_CREATED)
@@ -389,31 +390,37 @@ def get_ig_techniques() -> dict:
     }
 
 
+MotionStyle = Literal["auto_director", "luxury_fashion", "orbit_3d", "music_video"]
+
+
 @router.post("/{item_id}/preview-edit")
-async def create_preview_edit(item_id: str) -> dict:
+async def create_preview_edit(item_id: str, style: Optional[MotionStyle] = None, refrain: str = "") -> dict:
     """Render an edited preview MP4 (with current IG Vibe + Video-Adaptive Technique + Mirror) for one library video."""
     item = get_library_item(item_id)
     if not item:
         raise HTTPException(status_code=404, detail="Library video not found.")
-    res = await preview_edit_library_item(item)
+    res = await preview_edit_library_item(item, style, refrain[:10])
     out_path = str(res.get("output_path") or "")
     if not Path(out_path).is_file():
         raise HTTPException(status_code=500, detail="Preview render failed.")
     return {
         "item_id": item_id,
-        "preview_url": f"/api/library/{item_id}/preview-video",
+        "preview_url": f"/api/library/{item_id}/preview-video" + (f"?style={style}" if style else ""),
         "technique": res.get("technique"),
         "palette": res.get("palette"),
         "badge_text": res.get("badge_text"),
         "adds_duration_sec": res.get("adds_duration_sec"),
+        "beat_times": res.get("beat_times", []),
+        "scenes": res.get("scenes", []),
         "reason": res.get("reason"),
     }
 
 
 @router.get("/{item_id}/preview-video")
-def stream_preview_video(item_id: str) -> FileResponse:
+def stream_preview_video(item_id: str, style: Optional[MotionStyle] = None) -> FileResponse:
     """Stream the rendered preview MP4."""
-    preview_file = Path(settings.VIDEOS_DIR).resolve().parent / "previews" / f"preview_{item_id}.mp4"
+    suffix = f"_{style}" if style else ""
+    preview_file = Path(settings.VIDEOS_DIR).resolve().parent / "previews" / f"preview_{item_id}{suffix}.mp4"
     if not preview_file.is_file():
         raise HTTPException(status_code=404, detail="Preview video not found. Run Preview Edit first.")
     return FileResponse(str(preview_file), media_type="video/mp4")

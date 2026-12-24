@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 import math
 from pathlib import Path
@@ -10,8 +11,11 @@ from app.services.win_subprocess import no_window_kwargs
 import tempfile
 from typing import Any, Optional
 
+import av
 import cv2
 import numpy as np
+
+from app.services.beat_sync import accent_weight
 from PIL import Image, ImageDraw, ImageFont
 
 logger = logging.getLogger(__name__)
@@ -902,7 +906,7 @@ def _load_emoji_font(size: int) -> Optional[ImageFont.FreeTypeFont]:
 
 
 def _draw_hook_banner(frame: np.ndarray, text: str, t_sec: float) -> np.ndarray:
-    """Render an eye-catching top Hook Banner across the entire video in the Shorts safe zone."""
+    """Render a top banner in the Shorts safe zone."""
     clean = (text or "").strip()
     if not clean:
         return frame
@@ -1050,108 +1054,40 @@ def _draw_neon_doodle(
     return out
 
 
-def _probe_audio_duration(input_path: str) -> Optional[float]:
-    """Return source audio stream duration in seconds, or None if video has no audio stream."""
-    ffprobe_bin = shutil.which("ffprobe")
-    if not ffprobe_bin:
-        return None
-    try:
-        proc = subprocess.run(
-            [
-                ffprobe_bin,
-                "-v",
-                "error",
-                "-select_streams",
-                "a:0",
-                "-show_entries",
-                "stream=duration:format=duration",
-                "-of",
-                "default=nw=1:nk=1",
-                input_path,
-            ],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-            **no_window_kwargs(),
-        )
-        if proc.returncode != 0:
-            return None
-        for ln in (proc.stdout or "").splitlines():
-            txt = ln.strip()
-            if txt and txt.lower() != "n/a":
-                val = float(txt)
-                if val > 0.1:
-                    return val
-    except Exception:
-        return None
-    return None
+def _timeline(path: str) -> tuple[list[float], float, list[float], float, bytes]:
+    """Read packet timestamps and the compressed soundtrack without decoding again."""
+    with av.open(path) as media:
+        video = media.streams.video[0]
+        audio = media.streams.audio[0] if media.streams.audio else None
+        video_times, audio_times = [], []
+        song = hashlib.sha256()
+        for packet in media.demux([video, audio] if audio else [video]):
+            if not packet.size or packet.pts is None:
+                continue
+            timestamp = float(packet.pts * packet.time_base)
+            if packet.stream == video:
+                video_times.append(timestamp)
+            else:
+                audio_times.append(timestamp)
+                song.update(packet)
+        if not video_times or not video.duration or (audio and not audio_times):
+            raise RuntimeError("Cannot verify video or soundtrack timing")
+        return (sorted(video_times), float(video.duration * video.time_base),
+                audio_times, float((audio.duration or 0) * audio.time_base) if audio else 0, song.digest())
 
 
-def _build_extended_audio_file(
-    ffmpeg_bin: str,
-    input_path: str,
-    target_duration: float,
-    tmp_dir: Path,
-) -> Optional[str]:
-    """Seamlessly extend source music via crossfaded tail loop so freeze-inserts increase video length
-    without silence or stutter."""
-    audio_dur = _probe_audio_duration(input_path)
-    if audio_dur is None:
-        return None
-    if audio_dur >= target_duration - 0.05:
-        return None
-
-    extra = target_duration - audio_dur
-    xfade = min(0.65, max(0.22, audio_dur * 0.16))
-    slice_len = min(audio_dur * 0.65, max(extra + xfade + 0.6, 3.0))
-    slice_start = max(0.0, audio_dur - slice_len)
-    fade_d = min(0.45, max(0.20, target_duration * 0.05))
-    fade_start = max(0.0, target_duration - fade_d)
-
-    out_wav = str(tmp_dir / "extended_audio.m4a")
-    # Original track plays uninterrupted from 0..audio_dur, then crossfades smoothly into looped tail
-    filter_complex = (
-        f"[0:a]atrim=0:{audio_dur:.3f},asetpts=PTS-STARTPTS[orig];"
-        f"[0:a]atrim=start={slice_start:.3f}:end={audio_dur:.3f},asetpts=PTS-STARTPTS,"
-        f"aloop=loop=4:size=2097152[tail];"
-        f"[orig][tail]acrossfade=d={xfade:.3f}:c1=tri:c2=tri,"
-        f"atrim=0:{target_duration:.3f},asetpts=PTS-STARTPTS,"
-        f"afade=t=out:st={fade_start:.3f}:d={fade_d:.3f}[aout]"
-    )
-    cmd = [
-        ffmpeg_bin,
-        "-y",
-        "-loglevel",
-        "error",
-        "-i",
-        input_path,
-        "-filter_complex",
-        filter_complex,
-        "-map",
-        "[aout]",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        out_wav,
-    ]
-    try:
-        proc = subprocess.run(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=25,
-            check=False,
-            **no_window_kwargs(),
-        )
-        if proc.returncode == 0 and Path(out_wav).is_file() and Path(out_wav).stat().st_size > 1024:
-            return out_wav
-        logger.warning("Seamless audio extension fallback: %s", (proc.stderr or b"").decode("utf-8", errors="replace")[-250:])
-    except Exception as exc:
-        logger.warning("Seamless audio extension error: %s", exc)
-    return None
+def verify_original_timeline(source: str, output: str) -> None:
+    before, duration, audio, length, song = _timeline(source)
+    after, actual, copied, copied_length, digest = _timeline(output)
+    # MP4 muxers can round edit lists and timestamps to milliseconds.
+    if len(before) != len(after) or abs(duration - actual) > 0.002 or not np.allclose(
+        before, after, atol=0.002, rtol=0
+    ):
+        raise RuntimeError("Edited video timing differs from source. Upload stopped.")
+    if song != digest or len(audio) != len(copied) or abs(length - copied_length) > 0.002 or not np.allclose(
+        audio, copied, atol=0.002, rtol=0
+    ):
+        raise RuntimeError("Original song or audio timing changed. Upload stopped.")
 
 
 def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> str:
@@ -1178,26 +1114,22 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
         w = orig_w // 2 * 2
         h = orig_h // 2 * 2
 
-    freeze_inserts: list[dict[str, Any]] = sorted(
-        [
-            fi
-            for fi in (edl.get("freeze_inserts") or [])
-            if isinstance(fi, dict) and float(fi.get("duration_sec", 0.0)) >= 0.4
-        ],
-        key=lambda fi: float(fi.get("at_sec", 0.0)),
-    )
-    extra_freeze_sec = sum(float(fi.get("duration_sec", 0.0)) for fi in freeze_inserts)
-    total_output_duration = duration_sec + extra_freeze_sec
+    designer = None
+    if edl.get("motion_design"):
+        from app.services.ig_techniques.motion_design import MotionDesigner
 
+        try:
+            designer = MotionDesigner(input_path, w, h, edl)
+        except Exception:
+            cap.release()
+            raise
+
+    freeze_inserts = edl.get("freeze_inserts") or []
+    preserve = bool(edl.get("preserve_timeline"))
+    audio_options = ["-c:a", "copy"] if preserve else [
+        "-af", "loudnorm=I=-14:TP=-1:LRA=11", "-c:a", "aac", "-b:a", "192k", "-shortest",
+    ]
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    audio_tmp_dir = Path(tempfile.mkdtemp(prefix="fx_audio_"))
-    extended_audio_path: Optional[str] = None
-    if extra_freeze_sec > 0.1:
-        extended_audio_path = _build_extended_audio_file(
-            ffmpeg_bin, input_path, total_output_duration + 0.05, audio_tmp_dir
-        )
-    audio_src = extended_audio_path or input_path
-
     cmd = [
         ffmpeg_bin,
         "-y",
@@ -1214,7 +1146,7 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
         "-i",
         "-",
         "-i",
-        audio_src,
+        input_path,
         "-map",
         "0:v:0",
         "-map",
@@ -1227,13 +1159,7 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
         "18",
         "-pix_fmt",
         "yuv420p",
-        "-af",
-        "loudnorm=I=-14:TP=-1:LRA=11",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-shortest",
+        *audio_options,
         "-movflags",
         "+faststart",
         output_path,
@@ -1255,7 +1181,9 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
     color_grade = str(edl.get("color_grade", "none"))
     segmenter = _PersonSegmenter()
     clone_buffer: list[tuple[np.ndarray, np.ndarray]] = []
-    fired_freezes: set[int] = set()
+    freeze_renderer = None
+    freeze_start = freeze_end = 0.0
+    next_freeze = 0
 
     depth_renderer = None
     depth_lyrics_cfg = edl.get("depth_lyrics")
@@ -1289,52 +1217,49 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
             if edl.get("mirror_horizontal"):
                 frame = cv2.flip(frame, 1)
 
-            # 1b. Check if a Freeze-Insert technique triggers at this exact source timestamp
-            triggered_fi: Optional[tuple[int, dict[str, Any]]] = None
-            for fi_idx, fi in enumerate(freeze_inserts):
-                if fi_idx not in fired_freezes and t_src >= float(fi.get("at_sec", 0.0)):
-                    triggered_fi = (fi_idx, fi)
-                    break
+            if designer is not None:
+                frame = designer.render(frame, t_src, segmenter)
 
-            if triggered_fi is not None:
-                fi_idx, fi = triggered_fi
-                fired_freezes.add(fi_idx)
-                tech_id = str(fi.get("technique") or "scrapbook_freeze")
-                freeze_frames = max(1, int(round(float(fi.get("duration_sec", 2.4)) * fps)))
-                if tech_id == "scrapbook_freeze":
-                    from app.services.ig_techniques.scrapbook_freeze import build_scrapbook_freeze_renderer
+            # A pose card occupies existing frames. Keep reading the source and
+            # dissolve back to the current live frame, never appending a hold.
+            if next_freeze < len(freeze_inserts) and t_src >= freeze_inserts[next_freeze]["at_sec"]:
+                from app.services.ig_techniques.scrapbook_freeze import build_scrapbook_freeze_renderer
 
-                    fi_eff = dict(fi)
-                    if edl.get("mirror_horizontal"):
-                        fi_eff["badge_side"] = "left" if fi_eff.get("badge_side") == "right" else "right"
-                        fi_eff["badge_x_norm"] = round(1.0 - float(fi_eff.get("badge_x_norm", 0.74)), 3)
-                    frozen_mask = segmenter.mask(frame)
-                    renderer = build_scrapbook_freeze_renderer(frame, frozen_mask, fi_eff)
-                    assert proc.stdin is not None
-                    broken = False
-                    for k in range(freeze_frames):
-                        prog_f = k / max(1, freeze_frames - 1)
-                        fr_out = renderer.render_frame(prog_f, out_frame_idx)
-                        if not fr_out.flags["C_CONTIGUOUS"]:
-                            fr_out = np.ascontiguousarray(fr_out)
-                        try:
-                            proc.stdin.write(fr_out.tobytes())
-                        except BrokenPipeError:
-                            broken = True
-                            break
-                        out_frame_idx += 1
-                    if broken:
-                        break
-                    t_out = out_frame_idx / fps
+                spec = dict(freeze_inserts[next_freeze])
+                next_freeze += 1
+                if edl.get("mirror_horizontal"):
+                    spec["badge_side"] = "left" if spec.get("badge_side") == "right" else "right"
+                    spec["badge_x_norm"] = 1.0 - float(spec.get("badge_x_norm", 0.74))
+                freeze_start = t_src
+                freeze_end = t_src + spec["duration_sec"]
+                freeze_renderer = build_scrapbook_freeze_renderer(frame, segmenter.mask(frame), spec)
+            if freeze_renderer is not None:
+                if t_src >= freeze_end:
+                    freeze_renderer = None
+                else:
+                    p = (t_src - freeze_start) / (freeze_end - freeze_start)
+                    card = freeze_renderer.render_frame(p, out_frame_idx)
+                    mix = min(1.0, (1 - p) / 0.32)
+                    frame = cv2.addWeighted(card, mix, frame, 1 - mix, 0)
 
             # 2. Camera motion (zoom + shake)
             zoom = 1.0
             dx, dy = 0, 0
+            light = 0.0
             for s in active:
                 eff = s["effect"]
                 prog = (t_src - float(s["start"])) / max(0.01, float(s["end"]) - float(s["start"]))
                 inten = float(s.get("intensity", 0.7))
-                if eff == "zoom_in":
+                if eff in {"beat_push", "beat_glide", "glide"}:
+                    weight = accent_weight(s, t_src)
+                    zoom = max(zoom, 1.0 + inten * weight)
+                    if s.get("color_reveal") and t_src < s["peak"]:
+                        mono = cv2.cvtColor(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+                        mix = 0.84 * (1 - weight ** 3)
+                        frame = cv2.addWeighted(frame, 1 - mix, mono, mix, 0)
+                    if s.get("light"):
+                        light = max(light, weight)
+                elif eff == "zoom_in":
                     zoom = max(zoom, 1.0 + 0.16 * inten * prog)
                 elif eff == "zoom_out":
                     zoom = max(zoom, 1.0 + 0.16 * inten * (1.0 - prog))
@@ -1344,7 +1269,13 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
                     dx += int(math.sin(out_frame_idx * 1.9) * 10 * inten)
                     dy += int(math.cos(out_frame_idx * 2.3) * 10 * inten)
 
+            if preserve and zoom > 1:
+                # Keep the upper third stable as the camera moves toward the eyes.
+                dy = -h * 0.17 * (zoom - 1) / zoom
             frame = _apply_camera_transform(frame, zoom, dx, dy)
+            if light > 0:
+                # Brief highlight lift, easing back to the unmodified grade between accents.
+                frame = cv2.addWeighted(frame, 1 + 0.035 * light, frame, 0, 2 * light)
 
             # 3. Person segmentation if needed (only segment for depth lyrics while words are active)
             # Called every frame so the renderer can follow the camera.
@@ -1439,9 +1370,9 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
                 elif s["effect"] == "crt":
                     frame = _apply_crt(frame, float(s.get("intensity", 0.7)))
 
-            # 7b. Top Hook Banner across live video (when enabled)
-            if edl.get("render_hook_banner") and edl.get("hook_text"):
-                frame = _draw_hook_banner(frame, str(edl["hook_text"]), t_out)
+            hook_end = float(edl.get("hook_duration", duration_sec + 1))
+            if edl.get("render_hook_banner") and edl.get("hook_text") and t_out < hook_end:
+                frame = _draw_hook_banner(frame, str(edl["hook_text"]), min(t_out, hook_end - t_out))
 
             # 7. Animated neon doodles
             for s in active:
@@ -1472,11 +1403,10 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
                     )
                     break
 
-            # 9. Subscribe CTA in the final 2.5 seconds of the (extended) output timeline
-            if subscribe_cta and total_output_duration > 1.0:
-                cta_start = max(0.0, total_output_duration - 2.5)
+            if subscribe_cta and duration_sec > 1.0:
+                cta_start = max(0.0, duration_sec - float(edl.get("cta_duration", 2.5)))
                 if t_out >= cta_start:
-                    cta_prog = (t_out - cta_start) / max(0.1, total_output_duration - cta_start)
+                    cta_prog = (t_out - cta_start) / max(0.1, duration_sec - cta_start)
                     frame = _draw_subscribe_cta(frame, subscribe_text, cta_prog)
 
             assert proc.stdin is not None
@@ -1491,6 +1421,8 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
     finally:
         cap.release()
         segmenter.close()
+        if designer is not None and hasattr(designer, "runway"):
+            designer.runway.close()
         if proc.stdin is not None:
             try:
                 proc.stdin.close()
@@ -1500,12 +1432,15 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
         stderr_tmp.seek(0)
         stderr_text = stderr_tmp.read().decode("utf-8", errors="replace")
         stderr_tmp.close()
-        shutil.rmtree(audio_tmp_dir, ignore_errors=True)
 
     if returncode != 0 or out_frame_idx == 0:
         err = stderr_text.strip()[-400:]
         raise RuntimeError(f"FFmpeg encode failed (frames={out_frame_idx}): {err}")
 
+    if preserve:
+        verify_original_timeline(input_path, output_path)
+    if designer is not None and designer.fallback_shots:
+        edl["motion_design"]["fallback_shots"] = sorted(designer.fallback_shots)
     return output_path
 
 

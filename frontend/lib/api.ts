@@ -62,6 +62,7 @@ export interface Job {
 }
 
 export interface LibraryItem {
+  ig_username?: string;
   id: string;
   platform?: string;
   folder?: string;
@@ -81,6 +82,7 @@ export interface LibraryItem {
 }
 
 export interface ScheduleItem {
+  ig_username?: string;
   id: string;
   library_item_id: string;
   platform: "instagram" | "youtube";
@@ -524,7 +526,42 @@ export const renderYouTubeLabPreview = (payload: {
   });
 
 export const getProviders = () => request<Array<{ provider: string; daily_limit: number; used_today: number }>>("/api/providers");
-export const previewEditLibraryItem = (itemId: string) =>
+export const motionStyles = {
+  auto_director: "Auto Director",
+  luxury_fashion: "Luxury Fashion",
+  orbit_3d: "3D Gallery",
+  music_video: "Music Video",
+};
+export type MotionStyle = keyof typeof motionStyles;
+export type PreviewScene = {
+  start: number;
+  end: number;
+  accent_at?: number;
+  name: string;
+  cue: string;
+};
+export type IGProfile = {
+  id: string; name: string; duration: number; bpm: number | null; active: boolean;
+  learned_count?: number; visual_only?: boolean; review?: string;
+  events: Array<{ at: number; name: string; effect: string; span: number; offset: number }>;
+};
+type IGRender = { url: string; reason: string; scenes: PreviewScene[] };
+export type IGComparison = { score: number; eligible: boolean; baseline: IGRender; adapted: IGRender };
+const referencesPath = "/api/lab/instagram";
+export const listIGReferences = () => request<{profiles: IGProfile[]; threshold: number}>(referencesPath);
+export const learnIGLink = (url: string, autoApply: boolean) => request<IGProfile>(referencesPath + "/link", {
+  method: "POST", body: JSON.stringify({ url, auto_apply: autoApply }),
+});
+export const analyzeIGReference = (file: File) => {
+  const body = new FormData();
+  body.append("file", file);
+  return request<IGProfile>(referencesPath, { method: "POST", body });
+};
+export const activateIGReference = (key: string, active: boolean) =>
+  request<IGProfile>(referencesPath + "/" + encodeURIComponent(key), { method: "PUT", body: JSON.stringify({active}) });
+export const compareIGReference = (key: string, item: string) =>
+  request<IGComparison>(referencesPath + "/" + encodeURIComponent(key) + "/compare/" + encodeURIComponent(item), {method: "POST"});
+export const previewEditLibraryItem = (itemId: string, style?: MotionStyle, refrain = "") =>
   request<{
     item_id: string;
     preview_url: string;
@@ -532,8 +569,10 @@ export const previewEditLibraryItem = (itemId: string) =>
     palette?: string;
     badge_text?: string;
     adds_duration_sec?: number;
+    beat_times?: number[];
+    scenes?: PreviewScene[];
     reason?: string;
-  }>(`/api/library/${encodeURIComponent(itemId)}/preview-edit`, { method: "POST" });
+  }>(`/api/library/${encodeURIComponent(itemId)}/preview-edit${style ? "?style=" + style + "&refrain=" + encodeURIComponent(refrain) : ""}`, { method: "POST" });
 export const aiEditJob = (
   jobId: string,
   payload: {

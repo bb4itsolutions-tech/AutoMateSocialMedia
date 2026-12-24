@@ -16,6 +16,12 @@ YOUTUBE_SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly",
 ]
+RETENTION_SCOPES = ["https://www.googleapis.com/auth/youtube.readonly",
+                    "https://www.googleapis.com/auth/yt-analytics.readonly"]
+
+
+def analytics_path(tokens_dir: str) -> Path:
+    return Path(tokens_dir) / "ig_analytics.json"
 
 
 def resolve_credentials_path(tokens_dir: str, channel_slot: str = "ig") -> Path:

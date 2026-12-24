@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 import logging
 from pathlib import Path
 import threading
+from urllib.parse import urlsplit
+from uuid import uuid4
 from typing import Optional
 
 from sqlmodel import Session, select
@@ -13,11 +15,46 @@ from app.models import Job, JobStatus, Metadata, YouTubeResult
 from app.services.ai_metadata import generate_metadata
 from app.services.download.manager import download_video
 from app.services.learning_memory import build_learning_context
-from app.services.local_library import mark_library_uploaded_by_url
+from app.services.local_library import get_library_item, mark_library_uploaded_by_url
+from app.services.ig_techniques.edit_history import save_studio, remember
 from app.services.youtube_upload import resolve_credentials_path, upload_to_youtube
 from app.websocket import ConnectionManager
 
 logger = logging.getLogger(__name__)
+
+
+def instagram_job(url: str) -> bool:
+    parsed = urlsplit(url or "")
+    if parsed.scheme == "lib":
+        item = get_library_item(parsed.netloc)
+        return bool(item and item.get("source", "instagram") == "instagram")
+    host = (parsed.hostname or "").lower()
+    return host in {"instagram.com", "instagr.am"} or host.endswith(".instagram.com")
+
+
+async def prepare_studio_upload(job: Job) -> str:
+    """Route direct IG uploads through the same local director as the scheduler."""
+    from app.services.scheduler import get_scheduler_config
+    from app.services.ai_director import generate_edit_plan
+    from app.services.fx_renderer import render_ai_effects, verify_original_timeline
+
+    current = Path(job.video_path)
+    cfg = get_scheduler_config()
+    if (cfg.get("ig_edit_style") != "auto_director" or not cfg.get("enable_ai_fx", True)
+            or not instagram_job(job.instagram_url)):
+        return str(current)
+    backup = current.with_name("original" + current.suffix)
+    original = backup if backup.is_file() else current
+    if current.name.startswith("directed_") and backup.is_file():
+        await asyncio.to_thread(verify_original_timeline, str(original), str(current))
+        return str(current)
+    plan = await generate_edit_plan(video_path=str(original), ig_edit_style="auto_director")
+    plan["mirror_horizontal"] = bool(cfg.get("ig_mirror_flip"))
+    output = current.with_name(f"directed_{uuid4().hex}.mp4")
+    await render_ai_effects(input_path=str(original), output_path=str(output), edl=plan)
+    await asyncio.to_thread(verify_original_timeline, str(original), str(output))
+    save_studio(output,plan)
+    return str(output)
 
 
 def _upsert_metadata(
@@ -272,8 +309,9 @@ async def _run_youtube_upload_with_session(
             creds_path = resolve_credentials_path(settings.TOKENS_DIR, "ig")
         credentials_path = str(creds_path)
 
+        upload_path = await prepare_studio_upload(job)
         yt_result = await upload_to_youtube(
-            video_path=job.video_path,
+            video_path=upload_path,
             title=title,
             description=description,
             tags=tags,
@@ -285,6 +323,8 @@ async def _run_youtube_upload_with_session(
             cancel_event=cancel_ev,
         )
 
+        if instagram_job(job.instagram_url):
+            remember(yt_result, path=upload_path)
         existing_yt = session.exec(
             select(YouTubeResult).where(YouTubeResult.job_id == job_id)
         ).first()

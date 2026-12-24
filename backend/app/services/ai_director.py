@@ -3,14 +3,11 @@ import json
 import logging
 from pathlib import Path
 import re
-import shutil
-import subprocess
 
-from app.services.win_subprocess import no_window_kwargs
+from app.services.beat_sync import plan_accents, song_beats
 from typing import Any, Literal, Optional
 
 import cv2
-import numpy as np
 from google import genai
 from google.genai import types
 
@@ -56,50 +53,6 @@ def _probe_duration(video_path: str) -> float:
     if fps <= 0 or frames <= 0:
         return 15.0
     return round(float(frames / fps), 2)
-
-
-def _detect_audio_peaks(video_path: str, duration: float, max_peaks: int = 5) -> list[float]:
-    """Extract lightweight 8kHz mono PCM via FFmpeg and return top energy peak timestamps (seconds)."""
-    ffmpeg_bin = shutil.which("ffmpeg")
-    if not ffmpeg_bin or not Path(video_path).is_file():
-        return []
-    cmd = [
-        ffmpeg_bin, "-v", "error", "-i", video_path,
-        "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-",
-    ]
-    try:
-        proc = subprocess.run(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=12,
-            check=False,
-            **no_window_kwargs(),
-        )
-        if proc.returncode != 0 or len(proc.stdout) < 4000:
-            return []
-        pcm = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32)
-        win = 2000  # 0.25s windows
-        n_wins = len(pcm) // win
-        if n_wins < 4:
-            return []
-        rms = np.sqrt(np.mean(pcm[: n_wins * win].reshape(n_wins, win) ** 2, axis=1))
-        # Onset flux (sudden jump in energy = beat drop / accent)
-        diff = np.maximum(0.0, np.diff(rms, prepend=rms[0]))
-        score = 0.45 * (rms / (float(rms.max()) + 1e-6)) + 0.55 * (diff / (float(diff.max()) + 1e-6))
-        order = np.argsort(score)[::-1]
-        peaks: list[float] = []
-        for idx in order:
-            t = round(float(idx) * 0.25, 2)
-            if t < 0.25 or t > max(0.5, duration - 0.8):
-                continue
-            if all(abs(t - p) >= 1.6 for p in peaks):
-                peaks.append(t)
-            if len(peaks) >= max_peaks:
-                break
-        return sorted(peaks)
-    except Exception:
-        return []
 
 
 _CLEAN_DEFAULT_EFFECTS = {"zoom_in", "zoom_out", "bloom"}
@@ -375,8 +328,20 @@ async def generate_edit_plan(
     is_preview: bool = False,
 ) -> dict[str, Any]:
     """Use Gemini multimodal + CV video analysis + audio-beat peaks + critic pass to direct a clean EDL."""
+    from app.services.ig_techniques.motion_plan import PREVIEW_STYLES, analyze_motion, design_plan
+
+    if ig_edit_style in PREVIEW_STYLES:
+        analysis = await asyncio.to_thread(analyze_motion, video_path)
+        if ig_edit_style == "auto_director":
+            from app.services.ig_techniques.creative_director import direct
+            return await asyncio.to_thread(direct, analysis)
+        return design_plan(analysis, ig_edit_style)
+
     duration = _probe_duration(video_path)
-    peaks = await asyncio.to_thread(_detect_audio_peaks, video_path, duration)
+    beats = await asyncio.to_thread(song_beats, video_path)
+    peaks = [t for t, _ in beats if t < duration]
+    if not ig_edit_style:
+        peaks = sorted(t for t, _ in sorted(beats, key=lambda pair: -pair[1])[:5])
 
     ig_analysis: Optional[dict[str, Any]] = None
     if ig_edit_style:
@@ -414,9 +379,17 @@ async def generate_edit_plan(
         ignore_history=is_preview,
     )
 
+    if ig_edit_style:
+        fallback["minimal_edit"] = ig_edit_style == "clean_minimal"
+        fallback["suppress_hook_banner"] = True  # Do not burn raw Instagram captions into a fallback.
+        plan_accents(fallback, ig_analysis or {}, duration, beats)
+
     if not get_gemini_keys(api_key):
         logger.info("Gemini API disabled or no keys configured; using clean fallback EDL")
         return fallback
+
+    if ig_edit_style and Path(video_path).stat().st_size > 20 * 1024 * 1024:
+        return fallback  # Never invent visual moments from caption-only input.
 
     if not allowed_list:
         return fallback
@@ -437,7 +410,7 @@ async def generate_edit_plan(
     )
     memory_block = f"\n{learning_context}\n" if learning_context.strip() else ""
     beat_hint = (
-        f"Detected audio rhythm timestamps (optional subtle emphasis points): {peaks}\n"
+        f"Detected audio rhythm timestamps (optional subtle emphasis points): {peaks[:100]}\n"
         if peaks
         else ""
     )
@@ -471,6 +444,15 @@ async def generate_edit_plan(
                 'a calm 7-word lowercase poetic English phrase matching the scene spaced evenly across the video.\n'
             )
 
+    timing_request = (
+        '- "moments": up to 6 clear visual events in source time, e.g. '
+        '[{"at":1.24,"action":"step"}]. Actions: step, turn, smile, glance, pose, rep, sit, stand. '
+        'Use the instant of foot contact, eye contact, expression change or completed motion. '
+        'If unsure, return []. The renderer times visual accents to the original music.\n'
+        if ig_edit_style else
+        '- "segments": array of 2 to 5 smooth timed effects:\n'
+        '  each segment: {"start": float, "end": float, "effect": string, "intensity": 0.25..0.8}\n'
+    )
     prompt = (
         "You are an expert vertical video editor for clean, crystal-clear YouTube Shorts & Instagram Reels. "
         f"Watch this video (duration: {duration:.2f}s) and design a tasteful, distortion-free Edit Decision List (EDL).\n\n"
@@ -491,8 +473,7 @@ async def generate_edit_plan(
         '- "hook_text": engaging 3-6 word hook STRICTLY in English (under 36 chars, NO Telugu/Hindi script, NEVER copy "Part 1/2/3/4")\n'
         '- "badge_text": short 2-word uppercase English aesthetic label for the video scene/outfit (e.g. "SAREE VIBE", "GOLDEN HOUR")\n'
         f'- "thumbnail_timestamp": float in seconds (0.3 to {max(0.5, duration - 0.3):.2f}) for the sharpest expressive frame\n'
-        '- "segments": array of 2 to 5 smooth timed effects:\n'
-        '  each segment: {"start": float, "end": float, "effect": string, "intensity": 0.25..0.8}\n'
+        f"{timing_request}"
     )
 
     def _call_gemini_with_key(active_key: str) -> dict[str, Any]:
@@ -527,7 +508,7 @@ async def generate_edit_plan(
                 gemini_dw = parsed.get("depth_words") if isinstance(parsed, dict) else None
                 gemini_vstyle = parsed.get("video_style") if isinstance(parsed, dict) else None
                 gemini_treason = parsed.get("technique_reason") if isinstance(parsed, dict) else None
-                return _apply_ig_signature_plan(
+                edl = _apply_ig_signature_plan(
                     edl,
                     ig_analysis,
                     ig_edit_style,
@@ -540,6 +521,13 @@ async def generate_edit_plan(
                     gemini_reason=str(gemini_treason) if gemini_treason else None,
                     ignore_history=is_preview,
                 )
+                if ig_edit_style:
+                    edl["minimal_edit"] = ig_edit_style == "clean_minimal"
+                    edl["video_style"] = str(gemini_vstyle or "")
+                    moments = parsed.get("moments") if isinstance(parsed, dict) and isinstance(contents, list) else None
+                    plan_accents(edl, ig_analysis or {}, duration, beats,
+                                 moments if isinstance(moments, list) else None)
+                return edl
             except Exception as exc:
                 last_exc = exc
                 logger.warning("AI Director %s failed: %s", model_name, exc)
