@@ -33,7 +33,7 @@ def _choose(a):
     density = sum(power >= .4 for _, power in music["onsets"]) / a["duration"]
     pulse = music["confidence"] >= .48 and len(music["beats"]) >= 4
     if (a["face_coverage"] < .55 or a.get("aspect", .56) > .8 or a["duration"] < 2.2
-            or len(a["cuts"]) > a["duration"] * .55):
+            or len(a["cuts"]) > a["duration"] * .75):
         return "clean_cinematic", "Limited portrait tracking, short duration or frequent cuts"
     if size >= .42:
         return "portrait_film", "Tight framing keeps the expression central"

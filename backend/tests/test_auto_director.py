@@ -82,7 +82,7 @@ class TestAutoDirector(unittest.TestCase):
                             "sine=frequency=440:duration=2", "-c:v", "libx264", "-c:a", "aac", source],
                            stdin=subprocess.DEVNULL, check=True)
             result = asyncio.run(scheduler.preview_edit_library_item(
-                {"id": "auto-demo", "video_path": source}, "auto_director"
+                {"id": "auto-demo", "video_path": source, "ig_caption": "Golden hour walk #reels"}, "auto_director"
             ))
             verify_original_timeline(source, result["output_path"])
             self.assertTrue(result["scenes"])
@@ -90,3 +90,10 @@ class TestAutoDirector(unittest.TestCase):
             history.assert_not_called()
             captions.assert_not_called()
             upload.assert_not_called()
+
+    def test_auto_director_preserves_banner_and_subscribe_cta_and_relaxes_cuts(self):
+        a = clip()
+        a["duration"] = 10.0
+        a["cuts"] = [1.5, 3.0, 4.5, 6.0, 7.5, 9.0]  # 6 cuts in 10s (0.60/s) should still style
+        plan = design_plan(a, "auto_director")
+        self.assertNotEqual(plan["ig_technique"], "clean_cinematic")

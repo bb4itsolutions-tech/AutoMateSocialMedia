@@ -83,7 +83,9 @@ def _inspect(path: str) -> dict:
                 motion = float(np.percentile(np.linalg.norm(flow, axis=2), 80))
                 direction = float(np.mean(flow[30:120, 20:70, 0]))
                 if np.mean(cv2.absdiff(tiny, prev)) > 48:
-                    cuts.append(round(i / fps, 3))
+                    t_cut = round(i / fps, 3)
+                    if not cuts or (t_cut - cuts[-1]) >= 0.35:
+                        cuts.append(t_cut)
             prev = tiny
             detections = [d for d in faces.detect(image) if d["class"].startswith("FACE") and d["score"] > 0.48]
             target = max(detections, key=lambda d: d["score"] * d["box"][2], default=None)

@@ -31,7 +31,10 @@ def _portraits(path, analysis, mirror):
                     raise ValueError("Unreadable portrait frame")
                 if mirror:
                     raw = cv2.flip(raw, 1)
-                photos[i] = cv2.resize(raw, (675, 1200), interpolation=cv2.INTER_AREA)
+                rh, rw = raw.shape[:2]
+                if rw > 1080:
+                    raw = cv2.resize(raw, (1080, round(rh * 1080 / rw)), interpolation=cv2.INTER_AREA)
+                photos[i] = raw
                 wanted.remove(i)
             i += 1
     finally:

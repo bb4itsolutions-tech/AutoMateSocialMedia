@@ -1213,9 +1213,19 @@ async def _prepare_edited_assets(
     edl["preserve_timeline"] = True
 
     if edl.get("motion_design"):
-        # These compositions use full-frame type and need the lower third clear.
-        edl["subscribe_cta"] = False
         edl["motion_design"]["refrain"] = str(cfg.get("motion_refrain") or "").strip().upper()[:10]
+        if not str(edl.get("hook_text") or "").strip():
+            # Preserve top video banner from existing metadata/caption without extra API calls.
+            raw_hook = (
+                str(item.get("ai_hook_text") or "").strip()
+                or str(item.get("ai_title") or "").strip()
+                or str(item.get("ig_caption") or "").strip().splitlines()[0]
+                if (item.get("ai_hook_text") or item.get("ai_title") or item.get("ig_caption"))
+                else ""
+            )
+            clean_hook = re.sub(r"#\S+|@\S+", "", raw_hook).strip(" |-–—:.,")
+            if clean_hook and not re.search(r"[\u0900-\u0D7F]", clean_hook):
+                edl["hook_text"] = clean_hook[:36].strip()
 
     if cfg.get("enable_captions", False) and not edl.get("motion_design"):
         try:

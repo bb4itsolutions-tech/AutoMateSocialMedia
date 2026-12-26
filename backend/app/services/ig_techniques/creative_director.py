@@ -130,18 +130,18 @@ def _mix(plan, a, variation):
             if main==POP and variation==2 and big<.29 and centered and activity not in ("walk","dance"):
                 opener="stripes"
             _replace(s,main,opener)
-        if activity in ("walk","dance") and s["effect"] in ("zoom","cover","layout","orbit"):
-            _replace(s,CLEAN,"action" if drive>.45 else "live")
-        if s["effect"] in ("orbit","burst","gallery") and (not centered or big>=.38):
-            _replace(s,main,"live")
+        if activity in ("walk", "dance") and s["effect"] in ("cover", "layout"):
+            _replace(s, CLEAN, "action" if drive > .45 else "live")
+        if s["effect"] in ("orbit", "burst", "gallery") and (not centered or big >= .52):
+            _replace(s, main, "live")
         if i==0 or s["energy"]<.22 or activity=="sit_or_stand":
             continue
         options=[]
-        if big<.32 and centered and end-start>=.85 and main!=ORBIT and mood not in ("quiet","emotional") and drive>.49:
+        if big<.46 and centered and end-start>=.85 and main!=ORBIT and mood not in ("quiet","emotional") and drive>.49:
             options.append((ORBIT,"gallery" if "turn" in near else "iris"))
-        if main!=POP and centered and big<.29 and mood in ("playful","energetic") and drive>.57:
+        if main!=POP and centered and big<.42 and mood in ("playful","energetic") and drive>.57:
             options.append((POP,"burst"))
-        if main!=FASHION and big<.36 and end-start>.83 and mood in ("romantic","emotional","dramatic") and activity not in ("dance","walk"):
+        if main!=FASHION and big<.46 and end-start>.83 and mood in ("romantic","emotional","dramatic") and activity not in ("dance","walk"):
             options.append((FASHION,"layout"))
         if main!=FILM and activity not in ("walk","dance") and end-start>.92 and mood!="energetic":
             options.append((FILM,"frame"))

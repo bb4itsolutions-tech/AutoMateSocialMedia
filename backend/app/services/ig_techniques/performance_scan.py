@@ -116,9 +116,9 @@ def classify(samples):
         labels["seated"]=.78
     if span("hip")>.14 and span("bend")>41 and not walking:
         labels["sit_or_stand"]=.81
-    if (cycles("knee",18)>=3 and span("hip")>.095 and not walking
-            or cycles("elbow",22)>=3 and (mid("lean")>.42 or
-                (span("torso_y")>.105 and cycles("torso_y",.048)>=3))):
+    if not walking and (cycles("knee", 22) >= 4 and span("hip") > .11
+            or cycles("elbow", 26) >= 4 and (mid("lean") > .45 or
+                (span("torso_y") > .115 and cycles("torso_y", .055) >= 3))):
         labels["exercise"]=.86
     if (cycles("sway",.45)>=2 or cycles("arms",.62)>=3) and mid("motion")>1.25:
         labels["dance"]=.76

@@ -18,7 +18,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <body className="min-h-screen bg-slate-950 font-sans text-slate-100 antialiased">
+      <body suppressHydrationWarning className="min-h-screen bg-slate-950 font-sans text-slate-100 antialiased">
         <WorkspaceProvider>
           <SidebarNav />
           <div className="lg:pl-56">

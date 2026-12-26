@@ -61,7 +61,7 @@ def crop(image, w, h, zoom=1., focus=(.5, .3), anchor=(.5, .3)):
     cw, ch = round(w / scale), round(h / scale)
     l = min(iw - cw, max(0, round(iw * focus[0] - anchor[0] * cw)))
     t = min(ih - ch, max(0, round(ih * focus[1] - anchor[1] * ch)))
-    return cv2.resize(image[t:t + ch, l:l + cw], (w, h), interpolation=cv2.INTER_LINEAR)
+    return cv2.resize(image[t:t + ch, l:l + cw], (w, h), interpolation=cv2.INTER_CUBIC)
 
 
 def paste(dst, source, left, top, alpha=None, color=None):
