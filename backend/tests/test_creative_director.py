@@ -82,7 +82,14 @@ class Selection(unittest.TestCase):
         for result in (first, second):
             self.assertEqual(result["marks"][0], 0.)
             self.assertEqual(result["marks"][-1], a["duration"])
-            self.assertTrue(set(result["marks"][1:-1]) <= set(a["music"]["beats"]))
+            self.assertEqual(result["marks"], sorted(set(result["marks"])))
+        for plan in [select(a), select(a, [first])]:
+            self.assertTrue(plan["beat_times"])
+            self.assertTrue(set(plan["beat_times"]) <= set(a["music"]["beats"]))
+            for scene in plan["motion_design"]["scenes"]:
+                if scene["effect"] != "live":
+                    self.assertIn(scene["peak"], plan["beat_times"])
+                    self.assertAlmostEqual((scene["end"]+scene["start"])/2, scene["peak"], places=3)
 
     def test_song_changes_pacing_and_color(self):
         first = recipe(select(footage()))
@@ -96,7 +103,7 @@ class Selection(unittest.TestCase):
             p = recipe(direct(a, []))
             lab.assert_not_called()
         self.assertIn("action", p["sequence"])
-        self.assertTrue(set(p["sequence"]) <= {"reveal", "live", "duotone", "action"})
+        self.assertTrue(set(p["sequence"]) <= {"live", "contrast", "action"})
         a = footage()
         a["face_coverage"] = .2
         self.assertTrue(set(recipe(select(a))["sequence"]) <= {"reveal", "live", "duotone"})

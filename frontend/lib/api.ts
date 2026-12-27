@@ -537,6 +537,8 @@ export type PreviewScene = {
   start: number;
   end: number;
   accent_at?: number;
+  peak?: number | null;
+  effect?: string;
   name: string;
   cue: string;
 };
@@ -561,8 +563,11 @@ export const activateIGReference = (key: string, active: boolean) =>
   request<IGProfile>(referencesPath + "/" + encodeURIComponent(key), { method: "PUT", body: JSON.stringify({active}) });
 export const compareIGReference = (key: string, item: string) =>
   request<IGComparison>(referencesPath + "/" + encodeURIComponent(key) + "/compare/" + encodeURIComponent(item), {method: "POST"});
-export const previewEditLibraryItem = (itemId: string, style?: MotionStyle, refrain = "") =>
-  request<{
+export type PreviewResult = {
+    cut_title?: string;
+    review_status?: string | null;
+    review_detail?: string | null;
+    applied_style?: string | null;
     item_id: string;
     preview_url: string;
     technique?: string;
@@ -572,7 +577,13 @@ export const previewEditLibraryItem = (itemId: string, style?: MotionStyle, refr
     beat_times?: number[];
     scenes?: PreviewScene[];
     reason?: string;
-  }>(`/api/library/${encodeURIComponent(itemId)}/preview-edit${style ? "?style=" + style + "&refrain=" + encodeURIComponent(refrain) : ""}`, { method: "POST" });
+};
+export const creativePreviews = (id: string, generate = false) =>
+  request<PreviewResult[]>("/api/library/" + encodeURIComponent(id) + "/creative-previews", {
+    method: generate ? "POST" : "GET",
+  });
+export const previewEditLibraryItem = (itemId: string, style?: MotionStyle, refrain = "") =>
+  request<PreviewResult>(`/api/library/${encodeURIComponent(itemId)}/preview-edit${style ? "?style=" + style + "&refrain=" + encodeURIComponent(refrain) : ""}`, { method: "POST" });
 export const aiEditJob = (
   jobId: string,
   payload: {

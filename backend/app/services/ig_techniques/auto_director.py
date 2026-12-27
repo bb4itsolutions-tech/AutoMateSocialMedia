@@ -41,8 +41,6 @@ def _choose(a):
         return "luxury_fashion", "Wide framing shows the full outfit"
     if speed >= 2.7 and pulse and density >= .85:
         return "music_video", "Fast movement and a strong pulse"
-    if pulse and density > .65 and len(set(a["photos"])) >= 4:
-        return "orbit_3d", "Distinct poses and a steady pulse"
     if speed < 2.6 and len(set(a["photos"])) >= 3 and music["onsets"]:
         return "luxury_fashion", "Gentle motion with spaced musical accents"
     return "portrait_film", "Irregular rhythm favors longer live shots"
@@ -105,6 +103,8 @@ _NAMES = {
     "orbit": "Orbiting portraits", "gallery": "3D pullback", "negative": "Film strip",
     "frame": "Instant portrait", "iris": "Iris transition", "detail": "Beat push",
     "duotone": "Duotone reveal", "action": "Motion accent",
+    "sweep": "Directional light", "light": "Portrait light",
+    "stride": "Runway light", "rhythm": "Split color", "contrast": "Film contrast",
 }
 
 

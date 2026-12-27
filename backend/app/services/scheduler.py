@@ -1177,7 +1177,8 @@ async def _prepare_edited_assets(
     cap_mode: CaptionMode = cfg.get("caption_mode", "romanized")
     cap_style: CaptionStyle = cfg.get("caption_style", "auto")
     ig_edit_style = str(cfg.get("ig_edit_style") or "auto_director")
-    if ig_edit_style == "auto_director" and item.get("source") in {"youtube", "local_folder", "local_upload"}:
+    if (ig_edit_style == "auto_director" and item.get("source") in {"youtube", "local_folder", "local_upload"}
+            and not (is_preview and cfg.get("explicit_preview_style"))):
         ig_edit_style = "auto"
 
     # IG uses its own video-driven English AI Director settings (isolated from YouTube 2D Telugu learnings)
@@ -1308,6 +1309,12 @@ async def _prepare_edited_assets(
         "reason": ig_reason,
     }
     if is_preview:
+        analysis = (edl.get("motion_design") or {}).get("analysis") or {}
+        edit_meta.update(
+            review_status=analysis.get("review_status"),
+            review_detail=analysis.get("review_detail"),
+            applied_style=ig_edit_style if cfg.get("enable_ai_fx", True) else None,
+        )
         return edited_video, None, edit_meta
     final_thumb = item.get("thumbnail_path")
     try:
@@ -1333,7 +1340,7 @@ async def preview_edit_library_item(
     if style is not None:
         if style not in MOTION_STYLES:
             raise ValueError("Unknown preview style")
-        cfg.update(enable_ai_fx=True, ig_edit_style=style, motion_refrain=refrain)
+        cfg.update(enable_ai_fx=True, ig_edit_style=style, motion_refrain=refrain, explicit_preview_style=True)
     preview_dir = Path(settings.VIDEOS_DIR).resolve().parent / "previews"
     preview_dir.mkdir(parents=True, exist_ok=True)
     # Independent staging paths prevent one preview from serving another's partial render.

@@ -119,6 +119,23 @@ export default function SettingsPage() {
               Gemini Enabled
             </label>
           </div>
+          <div className="rounded-xl border border-purple-400/20 bg-purple-500/5 p-4 text-sm">
+            <label className="flex items-center gap-2 font-semibold">
+              <input type="checkbox" checked={!!settings.gemini_reel_review}
+                onChange={e => setSettings({ ...settings, gemini_reel_review: e.target.checked })}/>
+              Gemini scene review for Auto Director
+            </label>
+            <p className="mt-2 text-xs leading-5 text-slate-300">
+              Sends up to 32 small frames and timing data per Reel to Gemini 3.1 Flash-Lite, including Auto Director previews.
+              Audio stays local. {settings.gemini_review_slot ? `Only Key ${settings.gemini_review_slot} can review scenes.` : "No verified key is active."} Quota errors use local editing.
+              Keep billing off for the linked project in Google AI Studio. Changing the key will pause cloud review.
+              Paid projects may incur charges. Google may use free-tier inputs to improve its products.{" "}
+              <a className="text-purple-300 underline" target="_blank" rel="noreferrer"
+                href="https://ai.google.dev/gemini-api/docs/pricing">Check terms and pricing</a>
+            </p>
+            {settings.gemini_reel_review && (!settings.gemini_enabled || !settings.gemini_review_slot || !settings[`gemini_api_key_${settings.gemini_review_slot}_enabled`]) &&
+              <p className="mt-2 text-xs text-amber-300">Local editing only until Gemini and the verified key are active.</p>}
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {[
               { field: "gemini_api_key", toggle: "gemini_api_key_1_enabled", label: "Gemini API Key 1" },

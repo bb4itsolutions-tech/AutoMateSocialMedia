@@ -71,6 +71,10 @@ class MotionDesigner:
         self.faces = [s for s in analysis["samples"] if s["face"]]
         self.mirror = edl.get("mirror_horizontal", False)
         self.beats = analysis["music"]["beats"]
+        from .creative_cuts import CUTS, CreativeCut
+        if self.style in CUTS:
+            self.creative = CreativeCut(w, h, spec, _portraits(path, analysis, self.mirror), self.track)
+            return
         if self.style == "reference_montage":
             from .runway import Runway
             self.runway = Runway(path, w, h, self.scenes, self.mirror, self.red)
@@ -83,7 +87,8 @@ class MotionDesigner:
         self.tint = _tone(INK, self.accent)
         self.x = np.linspace(0, 1, w, dtype=np.float32)[None, :]
         self.y = np.linspace(0, 1, h, dtype=np.float32)[:, None]
-        if families == {"clean_cinematic"}:
+        self.natural = spec.get("natural", False)
+        if self.natural or families == {"clean_cinematic"}:
             return
         self.pics = _portraits(path, analysis, self.mirror)
         self.focus = [self.track(i / analysis["fps"]) for i in analysis["photos"]]
@@ -160,6 +165,8 @@ class MotionDesigner:
         return result
 
     def _compose(self, frame, t, segmenter, i):
+        if hasattr(self, "creative"):
+            return self.creative.render(frame, t, segmenter)
         if self.curves:
             frame = self._animate(frame, t)
         shot_index = i
@@ -177,6 +184,53 @@ class MotionDesigner:
             kick *= .45 + .55 * scene["energy"]
             if effect == "live":
                 return frame
+            if self.natural and effect in ("sweep","light","detail","action","stride","rhythm","contrast"):
+                # Peak at the chosen transient. The start and end are unmodified frames.
+                envelope = math.sin(math.pi*u)**2
+                if effect == "detail":
+                    # Subpixel camera move with one interpolation and a 4.5% limit.
+                    zoom = 1 + .045*envelope
+                    mat = cv2.getRotationMatrix2D((focus[0]*self.w, focus[1]*self.h),0,zoom)
+                    return cv2.warpAffine(frame, mat, (self.w,self.h), flags=cv2.INTER_CUBIC,
+                                          borderMode=cv2.BORDER_REFLECT_101)
+                if effect == "contrast":
+                    # S curve preserves both black and white points.
+                    x = np.arange(256, dtype=np.float32)/255
+                    y = x + .65*envelope*x*(1-x)*(2*x-1)
+                    return cv2.LUT(frame, (255*y).round().astype(np.uint8))
+                if effect == "light":
+                    # Soft split tone in the shadows. Roll off highlights to keep skin detail.
+                    values = np.arange(256, dtype=np.float32)[:,None] / 255
+                    tint = np.array(self.accent, dtype=np.float32)/255
+                    lut = 255*values + envelope*values*(1-values)*(24 + 36*(tint-.5))
+                    return cv2.LUT(frame, np.clip(lut,0,255).astype(np.uint8).reshape(256,1,3))
+                if effect == "stride":
+                    # Soft pool of light travels with the step, below the face.
+                    band = np.exp(-((self.y-.90+.30*u)/.15)**2)
+                    strength = band * (.29*envelope)
+                elif effect == "rhythm":
+                    # Two complementary lights along opposite sides, no channel displacement.
+                    tint = np.empty_like(frame)
+                    tint[:, :self.w//2] = self.accent
+                    tint[:, self.w//2:] = self.accent[::-1]
+                    layer = cv2.addWeighted(frame,.75,tint,.54,0)
+                    weight = np.clip((np.abs(self.x-.5)-.28)*5,0,1)*envelope*.6
+                    shield = np.clip(((self.x-focus[0])/.27)**2 + ((self.y-focus[1])/.26)**2,0,1)
+                    return mix(frame, layer, weight*shield)
+                elif effect == "sweep":
+                    # Follow lateral movement with a moving edge light. Keep the face clear.
+                    direction = sum(s.get("dx",0) for s in self.faces if scene["start"]<=s["t"]<scene["end"])
+                    left = (direction<0) != bool(self.mirror)
+                    edge = self.x if left else 1-self.x
+                    line = np.exp(-((edge-.06-.18*u+.08*(self.y-.5))/.14)**2)
+                    strength = line * (.36 * envelope)
+                else:
+                    # Full frame gym or dance accent. No displaced copy of a moving limb.
+                    strength = np.clip((np.abs(self.x-.5)-.29)*5,0,1) * (.26*envelope)
+                shield = np.clip(((self.x-focus[0])/.30)**2 + ((self.y-focus[1])/.24)**2,0,1)
+                strength = strength * shield
+                layer = cv2.addWeighted(frame, .82, solid(self.w,self.h,self.accent), .5, 0)
+                return mix(frame, layer, strength)
             if effect == "action":
                 # Keep the full body in motion. Restrict the moving light and echo to the edges.
                 distance = np.abs(self.x - .5) + .065 * (self.y - .5)

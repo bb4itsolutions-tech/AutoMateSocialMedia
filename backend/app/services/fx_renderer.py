@@ -1105,8 +1105,8 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     duration_sec = (total_frames / fps) if (fps > 0 and total_frames > 0) else float(edl.get("duration", 15.0))
 
-    # Preserve crisp HD resolution up to 1080px width in a single-pass lossless pipe
-    if orig_w > 1080:
+    source_quality = bool((edl.get("motion_design") or {}).get("source_quality"))
+    if orig_w > 1080 and not source_quality:
         scale = 1080.0 / orig_w
         w = 1080
         h = int(orig_h * scale) // 2 * 2
@@ -1154,9 +1154,9 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
         "-c:v",
         "libx264",
         "-preset",
-        "fast",
+        "medium" if source_quality else "fast",
         "-crf",
-        "18",
+        "15" if source_quality else "18",
         "-pix_fmt",
         "yuv420p",
         *audio_options,

@@ -27,7 +27,7 @@ def clip(size=.25, speed=4., pulse=True):
 class TestAutoDirector(unittest.TestCase):
     def test_framing_and_song_change_the_decision(self):
         for analysis, style in [(clip(), "music_video"), (clip(.12), "luxury_fashion"),
-                                (clip(.52), "portrait_film"), (clip(speed=1.), "orbit_3d"),
+                                (clip(.52), "portrait_film"), (clip(speed=1.), "luxury_fashion"),
                                 (clip(pulse=False), "portrait_film")]:
             plan = design_plan(analysis, "auto_director")
             self.assertEqual(plan["ig_technique"], style)
@@ -71,7 +71,7 @@ class TestAutoDirector(unittest.TestCase):
         cfg = {"ig_edit_style": "auto", "enable_captions": True}
         with tempfile.TemporaryDirectory() as folder, (
             patch.object(settings, "VIDEOS_DIR", str(Path(folder) / "videos"))
-        ), patch.object(scheduler, "get_scheduler_config", return_value=cfg), (
+        ), patch.object(settings, "GEMINI_REEL_REVIEW", False), patch.object(scheduler, "get_scheduler_config", return_value=cfg), (
             patch.object(scheduler, "upload_to_youtube")
         ) as upload, patch("app.services.ig_techniques.record_ig_technique") as history, (
             patch("app.services.ai_director.get_gemini_keys", side_effect=AssertionError("external request"))
@@ -82,10 +82,12 @@ class TestAutoDirector(unittest.TestCase):
                             "sine=frequency=440:duration=2", "-c:v", "libx264", "-c:a", "aac", source],
                            stdin=subprocess.DEVNULL, check=True)
             result = asyncio.run(scheduler.preview_edit_library_item(
-                {"id": "auto-demo", "video_path": source, "ig_caption": "Golden hour walk #reels"}, "auto_director"
+                {"id": "auto-demo", "source": "local_upload", "video_path": source, "ig_caption": "Golden hour walk #reels"}, "auto_director"
             ))
             verify_original_timeline(source, result["output_path"])
             self.assertTrue(result["scenes"])
+            self.assertEqual(result["review_status"], "Local")
+            self.assertEqual(result["applied_style"], "auto_director")
             self.assertEqual(cfg, {"ig_edit_style": "auto", "enable_captions": True})
             history.assert_not_called()
             captions.assert_not_called()

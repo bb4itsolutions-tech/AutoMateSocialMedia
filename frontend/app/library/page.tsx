@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import PreviewPlayer, { type LibraryPreview } from "./PreviewPlayer";
 import {
   Archive,
   CalendarClock,
@@ -24,9 +25,9 @@ import {
   getLibrary,
   getLibraryAccounts,
   previewEditLibraryItem,
+  creativePreviews,
   motionStyles,
   type MotionStyle,
-  type PreviewScene,
   scrapeAccountVideos,
   sendLibraryToJob,
   uploadLibraryNow,
@@ -46,14 +47,9 @@ export default function LibraryPage() {
   const [dlUrls, setDlUrls] = React.useState("");
   const [dlBusy, setDlBusy] = React.useState(false);
 
-  const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
-  const [previewTitle, setPreviewTitle] = React.useState<string>("Video Preview");
+  const [preview, setPreview] = React.useState<LibraryPreview | null>(null);
   const [previewBusy, setPreviewBusy] = React.useState<string | null>(null);
   const [previewStyle, setPreviewStyle] = React.useState<MotionStyle | "">("auto_director");
-  const [previewReason, setPreviewReason] = React.useState("");
-  const [previewScenes, setPreviewScenes] = React.useState<PreviewScene[]>([]);
-  const [currentShot, setCurrentShot] = React.useState(0);
-  const player = React.useRef<HTMLVideoElement>(null);
   const [refrain, setRefrain] = React.useState("");
 
   // Account / Channel Scraper Browser
@@ -84,6 +80,36 @@ export default function LibraryPage() {
     const timer = setInterval(load, 15000);
     return () => clearInterval(timer);
   }, [load]);
+
+  const [renderingSet, setRenderingSet] = React.useState(false);
+  const linkOpened = React.useRef(false);
+  const compare = React.useCallback(async (item: LibraryItem, generate: boolean, initial?: string | null) => {
+    document.querySelectorAll<HTMLVideoElement>("video[data-library-original]").forEach(v => v.pause());
+    setPreviewBusy(item.id);
+    setRenderingSet(true);
+    try {
+      const cuts = await creativePreviews(item.id, generate);
+      if (!cuts.length) throw new Error("Choose 3 edits on this clip to create a new comparison.");
+      const index = Math.max(0, cuts.findIndex(c => c.applied_style === initial));
+      const current = cuts[index];
+      setPreview({ item, response: current, url: current.preview_url, cuts, index });
+    } catch (error) {
+      toast({ title: "Comparison unavailable", description: error instanceof Error ? error.message : "Please retry." });
+    } finally {
+      setRenderingSet(false);
+      setPreviewBusy(null);
+    }
+  }, [toast]);
+
+  React.useEffect(() => {
+    if (linkOpened.current || !library.length) return;
+    const query = new URLSearchParams(window.location.search);
+    const clip = library.find(i => i.id === query.get("compare"));
+    if (!clip) return;
+    linkOpened.current = true;
+    // Opening a shared local link only retrieves completed previews.
+    void compare(clip, false, query.get("cut"));
+  }, [library, compare]);
 
   async function handleScrape(e: React.FormEvent) {
     e.preventDefault();
@@ -409,63 +435,18 @@ export default function LibraryPage() {
               className="w-36 rounded-lg border border-white/10 bg-slate-950 px-2 py-1.5 text-xs text-white" />
           )}
           <span className="text-[11px] text-slate-400">
-            {previewStyle === "auto_director" && "Chooses shots from movement, framing and the song. "}
-            Select Preview on a clip below. The queue stays unchanged.
+            {previewStyle === "auto_director" && "Uses Gemini when available, plus local movement and song analysis. "}
+            Preview renders this style. Choose 3 edits to compare three creative cuts with the original.
           </span>
         </div>
       )}
 
-      {/* Inline AI Preview Modal/Bar */}
-      {previewUrl && (
-        <div className="glass-card rounded-2xl p-4 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-white">{previewTitle}</span>
-            <button
-              type="button"
-              onClick={() => setPreviewUrl(null)}
-              className="text-xs text-slate-400 hover:text-white"
-            >
-              Close
-            </button>
-          </div>
-          {previewReason && <p className="text-xs text-slate-300">{previewReason}</p>}
-          <video
-            ref={player}
-            key={previewUrl}
-            src={`${API_BASE}${previewUrl}`}
-            onTimeUpdate={e => {
-              const t = e.currentTarget.currentTime;
-              setCurrentShot(previewScenes.findIndex(scene => scene.start <= t && scene.end > t));
-            }}
-            controls
-            autoPlay
-            loop
-            className="w-full max-h-[64vh] rounded-xl bg-black object-contain"
-          />
-          {!!previewScenes.length && (
-            <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span>Jump to a shot</span>
-                <span>Original audio and duration verified</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {previewScenes.map((scene, index) => (
-                  <button key={scene.start} type="button" aria-pressed={currentShot === index}
-                    onClick={() => {
-                      if (player.current) player.current.currentTime = scene.start + Math.min(.05, (scene.end - scene.start) / 2);
-                    }}
-                    className={`rounded-lg border px-2.5 py-1.5 text-left text-xs ${currentShot === index
-                      ? "border-cyan-300/50 bg-cyan-300/15 text-cyan-100"
-                      : "border-white/10 text-slate-200 hover:bg-white/10"}`}>
-                    <span className="mr-1.5 tabular-nums text-slate-400">{scene.start.toFixed(2)}s</span>{scene.name}
-                    <span className="block text-[10px] text-slate-400">{scene.cue}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+      {renderingSet && (
+        <div role="status" className="sticky top-2 z-20 rounded-xl border border-cyan-300/20 bg-slate-950/95 p-3 text-sm text-cyan-100">
+          Preparing three edits with the original soundtrack. The first render can take several minutes.
         </div>
       )}
+      {preview && <PreviewPlayer preview={preview} onClose={() => setPreview(null)} />}
 
       {/* Local Library Media Vault — Proportional 4–5 Column Portrait Grid */}
       <section className="glass-card rounded-2xl p-4 space-y-3">
@@ -518,6 +499,8 @@ export default function LibraryPage() {
                 {item.media_url && (
                   <div className="relative w-full rounded-lg overflow-hidden bg-black aspect-[9/16]">
                     <video
+                      aria-label="Original video"
+                      data-library-original=""
                       src={`${API_BASE}${item.media_url}`}
                       poster={item.thumbnail_url ? `${API_BASE}${item.thumbnail_url}` : undefined}
                       preload={item.thumbnail_url ? "none" : "metadata"}
@@ -549,29 +532,13 @@ export default function LibraryPage() {
                     type="button"
                     disabled={!!previewBusy}
                     onClick={async () => {
+                      document.querySelectorAll<HTMLVideoElement>("video[data-library-original]").forEach(v => v.pause());
                       setPreviewBusy(item.id);
                       try {
                         const manualLyrics = previewStyle === "music_video" || previewStyle === "orbit_3d";
                         const res = await previewEditLibraryItem(item.id, (!isYt && previewStyle) || undefined, manualLyrics ? refrain : "");
-                        const techLabel = motionStyles[res.technique as MotionStyle] ?? (res.technique === "reference_montage"
-                          ? "Reference Montage"
-                          : res.technique === "portrait_film"
-                          ? "Portrait Film"
-                          : res.technique === "scrapbook_freeze"
-                          ? "Scrapbook Freeze"
-                          : res.technique === "depth_lyrics_tunnel"
-                            ? "3D Depth Lyrics"
-                            : "Clean Cinematic");
-                        const times = res.beat_times ?? [];
-                        const rhythm = times.length ? " · " + times.length + (times.length === 1 ? " beat accent" : " beat accents") : "";
-                        setPreviewTitle(`AI Preview [${techLabel}${rhythm}]: ${item.title || item.filename || item.id}`);
-                        setPreviewScenes(res.scenes ?? []);
-                        setCurrentShot(0);
-                        setPreviewReason(res.reason ?? "");
-                        setPreviewUrl(res.preview_url + (res.preview_url.includes("?") ? "&" : "?") + "t=" + Date.now());
-                        if (res.reason) {
-                          toast({ title: techLabel, description: res.reason });
-                        }
+                        const url = res.preview_url + (res.preview_url.includes("?") ? "&" : "?") + "t=" + Date.now();
+                        setPreview({ item, response: res, url, style: (!isYt && previewStyle) || undefined });
                       } catch (error) {
                         toast({ title: "Preview failed", description: error instanceof Error ? error.message : "Check the source video and retry." });
                       } finally {
@@ -579,10 +546,17 @@ export default function LibraryPage() {
                       }
                     }}
                     className="inline-flex items-center gap-1 rounded-md bg-white/5 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-white/15"
-                    title="Render AI Edit Preview"
+                    title="Render selected style and compare with the original"
                   >
-                    <Eye className="h-3 w-3" /> {previewBusy === item.id ? "Rendering..." : "Preview"}
+                    <Eye className="h-3 w-3" /> {!renderingSet && previewBusy === item.id ? "Rendering..." : "Preview"}
                   </button>
+                  {!isYt && (
+                    <button type="button" disabled={!!previewBusy} onClick={() => void compare(item, true)}
+                      title="Compare Silver Screen, Cover Story and Beat Print"
+                      className="rounded-md bg-cyan-300/15 px-2 py-1 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-300/25 disabled:opacity-60">
+                      {renderingSet && previewBusy === item.id ? "Preparing..." : "3 edits"}
+                    </button>
+                  )}
 
                   <button
                     type="button"

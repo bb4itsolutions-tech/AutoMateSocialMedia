@@ -28,6 +28,8 @@ class Settings(BaseSettings):
 
     # AI Metadata Generation
     GEMINI_ENABLED: bool = True
+    GEMINI_REEL_REVIEW: bool = False
+    GEMINI_REVIEW_KEY_SHA256: str = ""
     GEMINI_API_KEY: str = ""
     GEMINI_API_KEY_1_ENABLED: bool = True
     GEMINI_API_KEY_2: str = ""

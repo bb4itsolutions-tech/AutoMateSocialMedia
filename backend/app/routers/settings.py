@@ -15,6 +15,7 @@ class AppSettingsPayload(BaseModel):
     apify_api_token: Optional[str] = None
     instagram_session_id: Optional[str] = None
     gemini_enabled: Optional[bool] = None
+    gemini_reel_review: Optional[bool] = None
     gemini_api_key: Optional[str] = None
     gemini_api_key_1_enabled: Optional[bool] = None
     gemini_api_key_2: Optional[str] = None
@@ -53,12 +54,15 @@ def _mask_secret(value: str) -> str:
 
 
 def _build_settings_response() -> dict:
+    from app.services.ig_techniques.scene_review import review_slot
     return {
         "brightdata_api_token": _mask_secret(settings.BRIGHTDATA_API_TOKEN),
         "fastdl_mcp_endpoint": settings.FASTDL_MCP_ENDPOINT,
         "apify_api_token": _mask_secret(settings.APIFY_API_TOKEN),
         "instagram_session_id": _mask_secret(settings.INSTAGRAM_SESSION_ID),
         "gemini_enabled": bool(settings.GEMINI_ENABLED),
+        "gemini_reel_review": settings.GEMINI_REEL_REVIEW,
+        "gemini_review_slot": review_slot(),
         "gemini_api_key": _mask_secret(settings.GEMINI_API_KEY),
         "gemini_api_key_1_enabled": bool(settings.GEMINI_API_KEY_1_ENABLED),
         "gemini_api_key_2": _mask_secret(settings.GEMINI_API_KEY_2),
@@ -128,6 +132,7 @@ def update_app_settings(payload: AppSettingsPayload) -> dict:
         "apify_api_token": "APIFY_API_TOKEN",
         "instagram_session_id": "INSTAGRAM_SESSION_ID",
         "gemini_enabled": "GEMINI_ENABLED",
+        "gemini_reel_review": "GEMINI_REEL_REVIEW",
         "gemini_api_key": "GEMINI_API_KEY",
         "gemini_api_key_1_enabled": "GEMINI_API_KEY_1_ENABLED",
         "gemini_api_key_2": "GEMINI_API_KEY_2",

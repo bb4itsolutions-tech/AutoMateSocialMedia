@@ -393,6 +393,37 @@ def get_ig_techniques() -> dict:
 MotionStyle = Literal["auto_director", "luxury_fashion", "orbit_3d", "music_video"]
 
 
+def _creative_item(item_id: str):
+    if not item_id.replace("-", "").replace("_", "").isalnum():
+        raise HTTPException(status_code=404, detail="Library clip not found.")
+    item = get_library_item(item_id)
+    if not item or item.get("id") != item_id:
+        raise HTTPException(status_code=404, detail="Library clip not found.")
+    return item
+
+
+@router.get("/{item_id}/creative-previews")
+def saved_creative_previews(item_id: str):
+    from app.services.creative_previews import saved
+    return saved(_creative_item(item_id)) or []
+
+
+@router.post("/{item_id}/creative-previews")
+def make_creative_previews(item_id: str):
+    from app.services.creative_previews import render_set
+    return render_set(_creative_item(item_id))
+
+
+@router.get("/{item_id}/creative-previews/{cut}")
+def stream_creative_preview(item_id: str, cut: Literal["cinema", "cover", "pulse"], v: str):
+    from app.services.creative_previews import directory
+    root = directory(_creative_item(item_id))
+    path = root / f"{cut}.mp4"
+    if root.name != v or not (root / "cuts.json").is_file() or not path.is_file():
+        raise HTTPException(status_code=404, detail="This comparison has expired. Render it again.")
+    return FileResponse(str(path), media_type="video/mp4")
+
+
 @router.post("/{item_id}/preview-edit")
 async def create_preview_edit(item_id: str, style: Optional[MotionStyle] = None, refrain: str = "") -> dict:
     """Render an edited preview MP4 (with current IG Vibe + Video-Adaptive Technique + Mirror) for one library video."""
@@ -413,6 +444,9 @@ async def create_preview_edit(item_id: str, style: Optional[MotionStyle] = None,
         "beat_times": res.get("beat_times", []),
         "scenes": res.get("scenes", []),
         "reason": res.get("reason"),
+        "review_status": res.get("review_status"),
+        "review_detail": res.get("review_detail"),
+        "applied_style": res.get("applied_style"),
     }
 
 

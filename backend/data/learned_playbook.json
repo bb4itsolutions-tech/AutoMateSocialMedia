@@ -1,17 +1,17 @@
 {
   "winning_patterns": [
-    "Open videos with an immediate sensory action or satisfying movement in the first 2 seconds to instantly break the scroll.",
-    "Use hyper-fast, rhythmic editing cuts (0.5 to 1.5 seconds) synced tightly with crisp ASMR soundscapes instead of generic talking-head introductions.",
-    "Pair localized relatable storytelling or lifestyle aesthetics with high-contrast macro visual close-ups to sustain long watch-time."
+    "Open the first 2 seconds with an immediate, satisfying physical action or high-contrast visual reveal rather than static talking heads or slow introductions",
+    "Utilize rapid, rhythmic micro-cuts synchronized perfectly with crisp ASMR soundscapes to drive sensory retention and eliminate dead air",
+    "Anchor the narrative around a hyper-relatable personal micro-story or lifestyle aesthetic that triggers instant curiosity and emotional investment"
   ],
   "avoid_patterns": [
-    "Over-reliance on static portrait framing combined with generic text or voiceover setups that lack immediate visual payoff.",
-    "Repetitive styling formulas that rely on identical color grades and slow zoom effects without an active micro-narrative arc."
+    "Repetitive, formulaic smiling-and-fixing-hair title formats paired with predictable conversational hooks",
+    "Static AI-style warm-golden color grades with repetitive zoom-in and bloom effects that lack sensory or narrative progression"
   ],
   "next_experiments": [
-    "Combine the untried 'scatter_brain' and 'shake' dynamic motion effects with the 'cyber_glow' caption style for a high-energy transition hook.",
-    "Test a sensory-driven lifestyle micro-vlog using the 'split_swap' effect paired with minimalist 'viral_box' captions and crisp ambient sound design."
+    "Test an immersive routine video driven by crisp ASMR audio cuts, pairing the untried 'dither' effect with 'cyber_glow' captions for a modern aesthetic",
+    "Combine a fast-paced macro transformation sequence with the untried 'scatter_brain' transition effect and high-contrast 'viral_box' typography"
   ],
-  "updated_at": "2026-12-24T00:42:49.699718+00:00",
+  "updated_at": "2026-12-26T16:19:12.264525+00:00",
   "model": "gemini-3.5-flash-lite"
 }

@@ -3,15 +3,13 @@ from __future__ import annotations
 
 from difflib import SequenceMatcher
 from itertools import islice
-from statistics import median
 import hashlib
 
-from .auto_director import automatic_plan, _choose, _NAMES
+from .auto_director import automatic_plan, _choose, _energy, _NAMES
 from .edit_history import history, retention_bias, recipe
 from .reference_lab import matching_references
 
-FASHION, FILM, POP, ORBIT, CLEAN = "luxury_fashion","portrait_film","music_video","orbit_3d","clean_cinematic"
-NAMES = {FASHION:"Lookbook",FILM:"Portrait",POP:"Pop art",ORBIT:"Gallery",CLEAN:"Live action"}
+FASHION, FILM, POP, CLEAN = "luxury_fashion","portrait_film","music_video","clean_cinematic"
 COLORS = {"romantic":"rose", "emotional":"amber", "dramatic":"midnight", "playful":"coral",
           "energetic":"electric", "quiet":"natural"}
 
@@ -20,35 +18,6 @@ def _noise(a, key):
     # Tie breaker varies with footage, remains stable on retry.
     value = a.get("signature","") + str(key)
     return int.from_bytes(hashlib.blake2s(value.encode(),digest_size=2).digest(),"big")/65535
-
-
-def _scores(a):
-    preferred,_ = _choose(a)
-    primary=a["activity"]["primary"]
-    mood=a["music"]["mood"]
-    if preferred==CLEAN or primary=="exercise":
-        return {CLEAN:1.}
-    size=median(s["size"] for s in a["samples"] if s["face"])
-    if size>=.42:
-        return {FILM:1.}
-    scores={FILM:.41,FASHION:.46}
-    if size<.36 and len(set(a["photos"]))>=4:
-        scores[ORBIT]=.48
-    if size<.35 and a["music"]["confidence"] >= .48 and len(a["music"]["beats"])>=4 and mood not in ("quiet","emotional"):
-        scores[POP]=.41
-    def boost(style,amount):
-        if style in scores:
-            scores[style]+=amount
-    boost(preferred,.27)
-    for style in {
-        "walk":[FASHION,ORBIT],"turn":[ORBIT,FASHION],"smile":[FILM],
-        "dance":[POP],"seated":[FILM,FASHION],"sit_or_stand":[FILM],
-    }.get(primary,[]):
-        boost(style,.20)
-    for style in {"energetic":[POP],"dramatic":[ORBIT],"playful":[POP,ORBIT],
-                  "quiet":[FILM],"romantic":[FASHION,FILM],"emotional":[FILM]}.get(mood,[]):
-        boost(style,.21)
-    return scores
 
 
 def _rotation(plan, rows):
@@ -72,144 +41,180 @@ def _rotation(plan, rows):
     return min(1.,penalty)
 
 
-def _replace(s, family, effect):
-    s.update(family=family,effect=effect,name=_NAMES[effect])
+def _protect(a, t):
+    return any(abs(t-m["at"]) <= .6 for m in a.get("observations", [])
+               if m["intent"] in ("avoid", "hold") or m["framing"] == "uncertain")
 
 
-def _mix(plan, a, variation):
-    spec=plan["motion_design"]
-    main=spec["style"]
-    shots=spec["scenes"]
-    music=a["music"]
-    activity=a["activity"]["primary"]
-    mood=music["mood"]
-    spec["palette"]=COLORS.get(mood,"natural")
-    target = max(1,min(3,len(shots)//3))
-    alternatives=[]
-    smiles = [s for s in a["samples"] if s["face"] and s.get("smile", 0) > .55 and s.get("blink", 0) < .4]
-    best = max(smiles, key=lambda s: s["smile"] - .04 * s.get("motion", 0), default=None)
-    for i,s in enumerate(shots):
-        s["family"]=main
-        start,end=s["start"],s["end"]
-        if s["cue"]=="source cut" or end-start<.42:
+def _anchors(a):
+    """Find musical hits that coincide with movement, with room to ease in and out."""
+    music = a["music"]
+    length = a["duration"]
+    cues = [(e["at"], e["action"]) for e in a["events"]]
+    notes = a.get("observations", [])
+    beats = music["onsets"] or [(t, .45) for t, action in cues if action in ("turn", "smile", "step")]
+    candidates = []
+    for t, strength in beats:
+        if not .55 < t < length-.55 or any(abs(t-c) < .55 for c in a["cuts"]):
             continue
-        window=[x for x in a["samples"] if start<=x["t"]<end]
-        tracked=[x for x in window if x["face"]]
-        section=music["sections"][int(start)] if int(start)<len(music["sections"]) else {}
-        drive=section.get("drive",music["drive"])
-        s["drive"]=drive
-        if main==CLEAN:
-            if i==0 and variation and mood!="quiet":
-                _replace(s,CLEAN,"duotone")
-            elif activity=="exercise" and i:
-                _replace(s,CLEAN,"action" if drive>.45 else "live")
+        near = [m for m in notes if abs(t-m["at"]) <= .32]
+        actions = [act for at, act in cues if abs(at-t)<.2]
+        action = next((x for x in actions if x in ("turn","step","smile","pose_change")), None)
+        note = min(near, key=lambda m: abs(m["at"]-t), default={})
+        energy = _energy(music, t)
+        if music["onsets"] and energy < .13:
             continue
-        if not window or len(tracked)<.72*len(window):
-            if s["effect"] not in ("live","reveal"):
-                _replace(s,main,"live")
+        if _protect(a, t):
             continue
-        near=[e["action"] for e in a["events"] if start-.05<=e["at"]<end]
-        big=max(x["size"] for x in tracked)
-        centered=all(.23<x["x"]<.77 for x in tracked)
-        if i==len(shots)-1 and len(shots)>1:
-            _replace(s,main,"live")
-            continue
-        if (best and start<=best["t"]<end and big>.3) or (activity=="sit_or_stand" and "pose_change" in near):
-            _replace(s,main,"detail" if big<.56 else "live")
-            continue
-        if activity in ("sit_or_stand","dance","walk") and s["effect"] in ("print","negative","stripes","panels"):
-            _replace(s,main,"live")
-        if s["effect"]=="cover" and min(x["y"] for x in tracked)<.23:
-            _replace(s,FASHION,"layout")
-        if s["effect"]=="negative" and big>.4:
-            _replace(s,main,"live")
-        if i==0 and variation:
-            opener=("reveal" if variation==1 else "detail")
-            if main==FASHION and variation==2:
-                opener="layout"
-            if main==POP and variation==2 and big<.29 and centered and activity not in ("walk","dance"):
-                opener="stripes"
-            _replace(s,main,opener)
-        if activity in ("walk", "dance") and s["effect"] in ("cover", "layout"):
-            _replace(s, CLEAN, "action" if drive > .45 else "live")
-        if s["effect"] in ("orbit", "burst", "gallery") and (not centered or big >= .52):
-            _replace(s, main, "live")
-        if i==0 or s["energy"]<.22 or activity=="sit_or_stand":
-            continue
-        options=[]
-        if big<.46 and centered and end-start>=.85 and main!=ORBIT and mood not in ("quiet","emotional") and drive>.49:
-            options.append((ORBIT,"gallery" if "turn" in near else "iris"))
-        if main!=POP and centered and big<.42 and mood in ("playful","energetic") and drive>.57:
-            options.append((POP,"burst"))
-        if main!=FASHION and big<.46 and end-start>.83 and mood in ("romantic","emotional","dramatic") and activity not in ("dance","walk"):
-            options.append((FASHION,"layout"))
-        if main!=FILM and activity not in ("walk","dance") and end-start>.92 and mood!="energetic":
-            options.append((FILM,"frame"))
-        if main!=CLEAN and drive>.6 and activity in ("walk","dance","turn"):
-            options.append((CLEAN,"action"))
-        if main==FILM and big>.36 and end-start>.8 and mood!="quiet":
-            options.append((CLEAN,"duotone"))
-        if options:
-            value=drive+.35*("turn" in near)+.2*("step" in near)+.21*_noise(a,(i,variation))
-            alternatives.append((value,i,options))
-    used=[]
-    secondary=None
-    for _,i,options in sorted(alternatives,reverse=True):
-        if len(used)>=target or any(abs(i-j)<2 for j in used):
-            continue
-        matches=[p for p in options if secondary in (None,p[0])]
-        if matches:
-            secondary,effect=matches[variation%len(matches)]
-            _replace(shots[i],secondary,effect)
-            used.append(i)
-    counts={}
-    compact=[]
-    for s in shots:
-        effect=s["effect"]
-        if compact and compact[-1]["effect"]==effect and s["cue"]!="source cut":
-            if effect in ("live","detail","action"):
-                compact[-1]["end"]=s["end"]
+        score = strength + energy*.35 + (.7 if action else .15 if actions else 0.)
+        score += 1.1 if note else 0.
+        score += .22 if any(abs(t-b)<.07 for b in music["beats"]) else 0.
+        candidates.append((score, t, note, action))
+    return sorted(candidates, key=lambda x: x[0], reverse=True)
+
+
+def _choices(a, t, note, event):
+    primary = a["activity"]["primary"]
+    music = a["music"]
+    samples = [s for s in a["samples"] if abs(s["t"]-t)<.55]
+    faces = [s for s in samples if s["face"]]
+    stable = bool(faces) and len(faces) >= .85*len(samples) and all(
+        .23 < s["x"] < .77 and .13 < s["y"] < .66 and .17 < s["size"] < .48
+        and s.get("blink", 0) < .55 for s in faces)
+    if stable:
+        stable = max(s["x"] for s in faces)-min(s["x"] for s in faces)<.18
+    movement = note.get("action") or event or primary
+    drive = next((s["drive"] for s in music["sections"] if s["at"]==int(t)), music["drive"])
+    full = (primary in ("exercise","walk","dance","sit_or_stand")
+            or movement in ("exercise","walk","dance","step","pose_change","sit_or_stand")
+            or note.get("framing") in ("full","uncertain"))
+    if full:
+        if "exercise" in (primary, movement):
+            options = ["action","contrast"] if drive>.45 else ["contrast"]
+        elif "dance" in (primary, movement):
+            options = ["rhythm","action","contrast"] if drive>.45 else ["light","contrast"]
+        elif primary=="walk" or movement in ("walk","step"):
+            options = ["stride","sweep","contrast"]
+        else:
+            options = ["light","contrast"]
+    elif not stable:
+        options = ["light","contrast"]
+    elif movement in ("turn", "gesture"):
+        options = ["sweep","detail","light"]
+    elif music["mood"] in ("romantic","emotional","quiet"):
+        options = ["light","detail","contrast"]
+    else:
+        options = ["detail","light","contrast"]
+    request = {"light":"light", "follow":"detail", "accent":options[0] if full else "sweep"}.get(note.get("intent"))
+    if request == "light":
+        return ["light"]
+    if request in options:
+        return [request]
+    return options
+
+
+def _cut(a, anchors, variation):
+    music = a["music"]
+    primary = a["activity"]["primary"]
+    weak = _choose(a)[0] == CLEAN and primary != "exercise"
+    if primary=="exercise" and not a.get("observations"):
+        # Exercise keeps the centre clear. Alternate between beats and clear motion.
+        anchors = [x for x in anchors if x[0]>.5]
+    length = a["duration"]
+    gap = 2.15 if music["mood"] in ("energetic","playful") else 3.35
+    limit = max(1, min(6, int(length/gap)))
+    best = max((s for s in a["samples"] if s["face"] and s.get("smile",0)>.55),
+               key=lambda s:s["smile"]-.04*s["motion"], default=None)
+    marks = {0.: ("live", None), **{c:("live", None) for c in a["cuts"] if 0<c<length}}
+    used = []
+    if weak and length>=1 and not a.get("observations") and not a["cuts"]:
+        marks[0.] = ("reveal", 0.)
+        marks[min(.65,length*.4)] = ("live", None)
+    elif not weak:
+        selected = []
+        for _, t, note, event in anchors:
+            if len(selected)>=limit:
+                break
+            if any(abs(t-prev)<gap for prev,*_ in selected):
                 continue
-            if effect not in ("print","burst"):
-                _replace(s,main,"live")
-                effect="live"
-        s["variant"]=counts.get(effect,0)
-        counts[effect]=s["variant"]+1
-        compact.append(s)
-    spec["scenes"]=compact
-    spec["marks"]=[s["start"] for s in compact]+[a["duration"]]
-    plan["beat_times"]=[s["start"] for s in compact if s["cue"] in ("beat + movement","song accent")]
+            # Return to the full source frame before a natural cut, a protected
+            # expression or a model-identified artifact. Never freeze a pose.
+            half = min(.64 if gap<3 else .87, t, length-t,
+                       min((abs(t-c) for c in a["cuts"]), default=length))
+            protected = [abs(t-m["at"])-.5 for m in a.get("observations",[]) if _protect(a,m["at"])]
+            if best and best["size"]>.3:
+                protected.append(abs(t-best["t"])-.3)
+            half = min(half, min(protected, default=length))
+            if half<.34:
+                continue
+            selected.append((t, half, note, event))
+        for t, half, note, event in sorted(selected, key=lambda point: point[0]):
+            choices = _choices(a,t,note,event)
+            if used and len(choices)>1 and used[-1][1] in choices:
+                choices.remove(used[-1][1])
+            effect = choices[variation % len(choices)]
+            marks[round(t-half,4)] = (effect,t)
+            marks[round(t+half,4)] = ("live",None)
+            used.append((t,effect))
+    # A weak or crowded clip can remain unaltered. Avoid inventing a beat.
+    plan = automatic_plan(a, CLEAN)
+    spec = plan["motion_design"]
+    scenes = []
+    times = sorted(t for t in marks if t<length)+[length]
+    for start,end in zip(times,times[1:]):
+        effect,at = marks[start]
+        family = {"action":CLEAN,"detail":FILM,"light":FILM,"sweep":FASHION,
+                  "stride":FASHION,"rhythm":POP}.get(effect,CLEAN)
+        cue = "source cut" if start in a["cuts"] else "opening" if start==0 else "movement" if at else "release"
+        if at and music["onsets"]:
+            cue = "song accent"
+        scenes.append(dict(start=start,end=end,family=family,effect=effect,variant=0,name=_NAMES[effect],
+                           cue=cue,peak=at,drive=music["drive"],energy=_energy(music,at or start)))
+    families = [s["family"] for s in scenes if s["effect"]!="live"]
+    main = (POP if primary=="dance" and used else families[0] if families else CLEAN)
+    spec.update(style=main, scenes=scenes, marks=times, palette=COLORS.get(music["mood"],"natural"),
+                natural=True)
+    plan["beat_times"] = sorted(t for t,_ in used) if music["onsets"] else []
+    plan["ig_technique"] = main
+    plan["vibe"] = "hype" if music["mood"]=="energetic" else "cinematic"
     return plan
 
 
 def direct(a, rows=None, use_references=True):
-    rows=history() if rows is None else rows
-    scores=_scores(a)
-    bias=retention_bias(rows,a)
-    options=[]
-    for style,fit in scores.items():
-        for variation in range(3 if style!=CLEAN else 2):
-            plan=_mix(automatic_plan(a,style),a,variation)
-            score=fit+bias.get(style,0)-_rotation(plan,rows)+.09*_noise(a,(style,variation))
-            scenes = plan["motion_design"]["scenes"]
-            if style!=CLEAN and a["duration"]>4 and all(s["effect"] in ("live","detail") for s in scenes):
-                score-=.65
-            options.append((score-(.07 if variation else 0),plan))
-    if use_references and CLEAN not in scores and a["activity"]["primary"] not in ("dance","sit_or_stand"):
-        for match,ref in islice(matching_references(a), 5):
-            spec=ref["motion_design"]
-            spec["palette"]=COLORS.get(a["music"]["mood"],"natural")
-            value=max(scores.values())+.14+(match-.86)+bias.get(spec["style"],0)-_rotation(ref,rows)
-            options.append((value,ref))
-    _,plan=max(options,key=lambda v:v[0])
-    spec=plan["motion_design"]
-    primary=a["activity"]["primary"].replace("_"," ")
-    mood=a["music"]["mood"]
+    rows = history() if rows is None else rows
+    bias = retention_bias(rows,a)
+    anchors = _anchors(a)
+    options = []
+    for variant in range(3):
+        plan = _cut(a, anchors, variant)
+        style = plan["ig_technique"]
+        score = bias.get(style,0) - _rotation(plan,rows) + .08*_noise(a,variant) - .055*variant
+        options.append((score,plan))
+    # A new filename or still frame index is not evidence of a distinct pose.
+    # Only consider a montage when there are actual source cuts or pose changes.
+    primary = a["activity"]["primary"]
+    poses = [s["turn"] for s in a["samples"] if "turn" in s]
+    distinct = len(poses)>=6 and max(poses)-min(poses)>.85
+    if (use_references and (distinct or len(a["cuts"])>=2) and primary in ("turn","gesture","seated")
+            and not a.get("observations") and a["music"]["mood"] in ("energetic","playful","dramatic")
+            and _choose(a)[0]!=CLEAN and not any(r.get("reference") for r in rows[-5:])):
+        for match, ref in islice(matching_references(a),5):
+            design = ref["motion_design"]
+            if (match < .9 or design["style"]!="reference_montage" or
+                    any(s["effect"] in ("orbit","gallery","iris") for s in design["scenes"])):
+                continue
+            options.append((match-.85 + bias.get(design["style"],0)-_rotation(ref,rows),ref))
+    _,plan = max(options,key=lambda pair:pair[0])
+    spec = plan["motion_design"]
+    spec["source_quality"] = True
+    spec["retention_used"] = bool(bias)
     if spec.get("reference_id"):
-        description=plan["ig_technique_reason"]
+        reason = plan["ig_technique_reason"]
     else:
-        families=list(dict.fromkeys(s["family"] for s in spec["scenes"]))
-        description=" + ".join(NAMES[f] for f in families)
-    plan["ig_technique_reason"]=f"{primary.capitalize()} · {mood} · {description}"
-    spec["retention_used"]=bool(bias)
+        effects = [s["name"]+" %.2fs"%s["peak"] for s in spec["scenes"] if s.get("peak") is not None]
+        reason = ", ".join(effects) or "Keep original movement"
+    review = a.get("review_status","Local")
+    observed = list(dict.fromkeys(m["action"] for m in a.get("observations",[])))
+    actions = ", ".join(observed) if observed else primary.replace("_"," ")
+    plan["ig_technique_reason"] = f"{review} | {actions} | {a['music']['mood']} | {reason}"
     return plan

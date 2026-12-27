@@ -334,6 +334,8 @@ async def generate_edit_plan(
         analysis = await asyncio.to_thread(analyze_motion, video_path)
         if ig_edit_style == "auto_director":
             from app.services.ig_techniques.creative_director import direct
+            from app.services.ig_techniques.scene_review import review
+            await asyncio.to_thread(review, video_path, analysis, is_preview=is_preview)
             return await asyncio.to_thread(direct, analysis)
         return design_plan(analysis, ig_edit_style)
 
