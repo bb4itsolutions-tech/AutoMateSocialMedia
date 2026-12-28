@@ -40,7 +40,8 @@ async def prepare_studio_upload(job: Job) -> str:
 
     current = Path(job.video_path)
     cfg = get_scheduler_config()
-    if (cfg.get("ig_edit_style") != "auto_director" or not cfg.get("enable_ai_fx", True)
+    ig_style = str(cfg.get("ig_edit_style") or "edit_engine")
+    if (ig_style not in {"auto_director", "edit_engine"} or not cfg.get("enable_ai_fx", True)
             or not instagram_job(job.instagram_url)):
         return str(current)
     backup = current.with_name("original" + current.suffix)
@@ -48,9 +49,23 @@ async def prepare_studio_upload(job: Job) -> str:
     if current.name.startswith("directed_") and backup.is_file():
         await asyncio.to_thread(verify_original_timeline, str(original), str(current))
         return str(current)
+    output = current.with_name(f"directed_{uuid4().hex}.mp4")
+    if ig_style == "edit_engine":
+        from app.services.edit_engine import run_edit_engine
+
+        await asyncio.to_thread(
+            run_edit_engine,
+            str(original),
+            str(output),
+            use_speech=bool(cfg.get("enable_captions", False)),
+            mirror_horizontal=bool(cfg.get("ig_mirror_flip", False)),
+            subscribe_cta=bool(cfg.get("subscribe_cta", True)),
+            subscribe_text=str(cfg.get("subscribe_text") or "Subscribe for more")[:36],
+        )
+        await asyncio.to_thread(verify_original_timeline, str(original), str(output))
+        return str(output)
     plan = await generate_edit_plan(video_path=str(original), ig_edit_style="auto_director")
     plan["mirror_horizontal"] = bool(cfg.get("ig_mirror_flip"))
-    output = current.with_name(f"directed_{uuid4().hex}.mp4")
     await render_ai_effects(input_path=str(original), output_path=str(output), edl=plan)
     await asyncio.to_thread(verify_original_timeline, str(original), str(output))
     save_studio(output,plan)

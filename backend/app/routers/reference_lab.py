@@ -19,6 +19,9 @@ from app.services.local_library import get_library_item, library_dir
 from app.services.download.ytdlp import ytdlp_download
 
 router = APIRouter(prefix="/instagram", tags=["lab"])
+from app.routers.technique_lab import router as technique_router
+
+router.include_router(technique_router)
 _render_lock = asyncio.Lock()
 
 

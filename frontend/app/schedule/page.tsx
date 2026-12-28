@@ -569,6 +569,7 @@ export default function SchedulePage() {
                     onChange={(e) => saveCfg({ ig_edit_style: e.target.value })}
                     className="w-full h-8 rounded-lg border border-white/10 bg-slate-900 px-2 text-xs text-white"
                   >
+                    <option value="edit_engine">Smart Director (No Gemini)</option>
                     <option value="auto">Auto (Beat Sync)</option>
                     <option value="auto_director">Auto Director</option>
                     <option value="scrapbook_freeze">Scrapbook Freeze (#1)</option>

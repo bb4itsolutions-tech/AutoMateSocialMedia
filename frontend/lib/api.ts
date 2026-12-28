@@ -527,6 +527,7 @@ export const renderYouTubeLabPreview = (payload: {
 
 export const getProviders = () => request<Array<{ provider: string; daily_limit: number; used_today: number }>>("/api/providers");
 export const motionStyles = {
+  edit_engine: "Smart Director (No Gemini)",
   auto_director: "Auto Director",
   luxury_fashion: "Luxury Fashion",
   orbit_3d: "3D Gallery",
@@ -563,6 +564,56 @@ export const activateIGReference = (key: string, active: boolean) =>
   request<IGProfile>(referencesPath + "/" + encodeURIComponent(key), { method: "PUT", body: JSON.stringify({active}) });
 export const compareIGReference = (key: string, item: string) =>
   request<IGComparison>(referencesPath + "/" + encodeURIComponent(key) + "/compare/" + encodeURIComponent(item), {method: "POST"});
+
+export type IGLearnedTechnique = {
+  id: string;
+  name?: string;
+  start?: number;
+  end?: number;
+  look?: string;
+  needs?: string[];
+  when?: {
+    framing?: string;
+    motion?: string;
+    needs_face?: boolean;
+    min_len?: number;
+  };
+  length?: number;
+  not_possible?: string | null;
+  approved: boolean;
+  approved_sha?: string;
+};
+export type IGTechniqueLearnResponse = {
+  techniques: IGLearnedTechnique[];
+  result?: { learned: string[]; skipped: string[]; failed: string[] };
+};
+const techniquesPath = referencesPath + "/techniques";
+export const listIGTechniques = () => request<{ techniques: IGLearnedTechnique[] }>(techniquesPath);
+export const learnIGTechniquesFromFile = (file: File) => {
+  const body = new FormData();
+  body.append("file", file);
+  return request<IGTechniqueLearnResponse>(techniquesPath, { method: "POST", body });
+};
+export const learnIGTechniquesFromLink = (url: string) =>
+  request<IGTechniqueLearnResponse>(techniquesPath + "/link", {
+    method: "POST",
+    body: JSON.stringify({ url }),
+  });
+export const getIGTechniqueCode = (key: string) =>
+  request<{ code: string }>(techniquesPath + "/" + encodeURIComponent(key) + "/code");
+export const approveIGTechnique = (key: string) =>
+  request<{ techniques: IGLearnedTechnique[] }>(techniquesPath + "/" + encodeURIComponent(key) + "/approve", {
+    method: "POST",
+  });
+export const deleteIGTechnique = (key: string) =>
+  request<{ techniques: IGLearnedTechnique[] }>(techniquesPath + "/" + encodeURIComponent(key), {
+    method: "DELETE",
+  });
+export const previewIGTechnique = (key: string, item: string) =>
+  request<{ id: string; item_id: string; url: string }>(
+    techniquesPath + "/" + encodeURIComponent(key) + "/preview/" + encodeURIComponent(item),
+    { method: "POST" }
+  );
 export type PreviewResult = {
     cut_title?: string;
     review_status?: string | null;

@@ -59,11 +59,14 @@ class TestReferenceLab(unittest.TestCase):
             self.assertEqual(pipeline.instagram_job(url), platform == "instagram")
 
     def test_manual_upload_directs_once_and_verifies_preview(self):
-        self.assertEqual(scheduler.get_scheduler_config()["ig_edit_style"], "auto_director")
+        self.assertEqual(scheduler.get_scheduler_config()["ig_edit_style"], "edit_engine")
         source = self.root / "original.mp4"
         source.write_bytes(b"source")
         job = SimpleNamespace(video_path=str(source), instagram_url="https://instagram.com/reel/a/")
-        with patch("app.services.ai_director.generate_edit_plan", return_value={}) as generate, (
+        auto_cfg = {**scheduler.get_scheduler_config(), "ig_edit_style": "auto_director"}
+        with patch.object(scheduler, "get_scheduler_config", return_value=auto_cfg), (
+            patch("app.services.ai_director.generate_edit_plan", return_value={})
+        ) as generate, (
             patch("app.services.fx_renderer.render_ai_effects")
         ) as render, patch("app.services.fx_renderer.verify_original_timeline") as verify:
             job.video_path = asyncio.run(pipeline.prepare_studio_upload(job))

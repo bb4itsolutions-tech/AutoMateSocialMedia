@@ -49,7 +49,7 @@ export default function LibraryPage() {
 
   const [preview, setPreview] = React.useState<LibraryPreview | null>(null);
   const [previewBusy, setPreviewBusy] = React.useState<string | null>(null);
-  const [previewStyle, setPreviewStyle] = React.useState<MotionStyle | "">("auto_director");
+  const [previewStyle, setPreviewStyle] = React.useState<MotionStyle | "">("edit_engine");
   const [refrain, setRefrain] = React.useState("");
 
   // Account / Channel Scraper Browser

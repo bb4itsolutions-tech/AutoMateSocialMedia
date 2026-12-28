@@ -233,7 +233,7 @@ def get_scheduler_config() -> dict[str, Any]:
         "safety_strictness": "balanced",
         "ig_target_channel": "ig",
         "ig_mirror_flip": False,
-        "ig_edit_style": "auto_director",
+        "ig_edit_style": "edit_engine",
         "yt_target_channel": "youtube_2d",
         "yt_language": "telugu",
         "yt_caption_script": "native",
@@ -1159,6 +1159,37 @@ def sync_autopilot_library() -> int:
     return len(added)
 
 
+def _derive_ig_hook_text(item: dict[str, Any], mood: str = "", activity: str = "") -> str:
+    """Derive a clean English top-banner hook without extra API calls."""
+    raw_hook = (
+        str(item.get("ai_hook_text") or "").strip()
+        or str(item.get("ai_title") or "").strip()
+        or (str(item.get("ig_caption") or "").strip().splitlines()[0] if item.get("ig_caption") else "")
+    )
+    clean_hook = re.sub(r"#\S+|@\S+", "", raw_hook).strip(" |-–—:.,")
+    if re.match(r"^(?:video|reel|post|instagram\s+reel)\s+by\b", clean_hook, re.IGNORECASE):
+        clean_hook = ""
+    if clean_hook and not re.search(r"[\u0900-\u0D7F]", clean_hook):
+        return clean_hook[:36].strip()
+    by_act = {
+        "walk": "Golden hour walk",
+        "turn": "That effortless turn",
+        "dance": "Pure rhythm & vibe",
+        "smile": "That smile hits different",
+        "seated": "Cozy aesthetic mood",
+        "sit_or_stand": "Main character energy",
+    }
+    if activity in by_act:
+        return by_act[activity]
+    by_mood = {
+        "warm": "Golden hour glow",
+        "cool": "Quiet aesthetic vibe",
+        "dark": "After hours mood",
+        "fast": "Pure energy & vibe",
+    }
+    return by_mood.get(mood, f"{mood.capitalize()} aesthetic" if mood else "Pure aesthetic vibe")[:36]
+
+
 async def _prepare_edited_assets(
     item: dict[str, Any],
     cfg: dict[str, Any],
@@ -1176,10 +1207,69 @@ async def _prepare_edited_assets(
     vibe: VibeType = cfg.get("vibe", "auto")
     cap_mode: CaptionMode = cfg.get("caption_mode", "romanized")
     cap_style: CaptionStyle = cfg.get("caption_style", "auto")
-    ig_edit_style = str(cfg.get("ig_edit_style") or "auto_director")
-    if (ig_edit_style == "auto_director" and item.get("source") in {"youtube", "local_folder", "local_upload"}
+    ig_edit_style = str(cfg.get("ig_edit_style") or "edit_engine")
+    if (ig_edit_style in {"edit_engine", "auto_director"} and item.get("source") in {"youtube", "local_folder", "local_upload"}
             and not (is_preview and cfg.get("explicit_preview_style"))):
         ig_edit_style = "auto"
+
+    if ig_edit_style == "edit_engine" and cfg.get("enable_ai_fx", True):
+        from app.services.edit_engine import run_edit_engine
+
+        hook_txt = _derive_ig_hook_text(item)
+        ee_res = await asyncio.to_thread(
+            run_edit_engine,
+            src_video,
+            edited_video,
+            use_speech=bool(cfg.get("enable_captions", False)),
+            remember=not is_preview,
+            mirror_horizontal=bool(cfg.get("ig_mirror_flip", False)),
+            hook_text=hook_txt,
+            render_hook_banner=bool(hook_txt),
+            subscribe_cta=bool(cfg.get("subscribe_cta", True)),
+            subscribe_text=str(cfg.get("subscribe_text") or "Subscribe for more")[:36],
+        )
+        if not Path(edited_video).is_file() or not Path(edited_video).stat().st_size:
+            raise RuntimeError("No edited video was produced. Upload stopped.")
+        report = ee_res.get("report") or {}
+        plan = ee_res.get("plan") or {}
+        picked = report.get("picked") or []
+        reason = f"{str(report.get('mood', 'warm')).capitalize()} · {report.get('shots', 1)} shots · " + (", ".join(picked[:4]) if picked else "clean flow")
+        if not is_preview:
+            fx_names = sorted({e.get("type") for e in (plan.get("events") or []) if e.get("type")})
+            record_job_edit_recipe(
+                job_id=f"sched_{item['id']}",
+                vibe="cinematic",
+                color_grade=str(report.get("mood", "warm")),
+                effects=fx_names or ["edit_engine"],
+                caption_style=str(cfg.get("caption_style") or "auto"),
+                caption_mode=cap_mode,
+                hook_text=hook_txt,
+            )
+        edit_meta = {
+            "technique": "edit_engine",
+            "palette": None,
+            "badge_text": "",
+            "adds_duration_sec": 0.0,
+            "beat_times": [],
+            "scenes": [],
+            "reason": reason,
+        }
+        if is_preview:
+            edit_meta["applied_style"] = "edit_engine"
+            return edited_video, None, edit_meta
+        final_thumb = item.get("thumbnail_path")
+        try:
+            await generate_ai_thumbnail(
+                video_path=src_video,
+                output_path=thumb_out,
+                hook_text=hook_txt or "WATCH THIS",
+                timestamp_sec=min(1.5, duration / 2),
+            )
+            if Path(thumb_out).is_file():
+                final_thumb = thumb_out
+        except Exception as exc:
+            logger.warning("Auto-scheduler thumbnail skipped for %s: %s", item.get("id"), exc)
+        return edited_video, final_thumb, edit_meta
 
     # IG uses its own video-driven English AI Director settings (isolated from YouTube 2D Telugu learnings)
     lab_enabled_effects: Optional[list[str]] = None
@@ -1215,18 +1305,11 @@ async def _prepare_edited_assets(
 
     if edl.get("motion_design"):
         edl["motion_design"]["refrain"] = str(cfg.get("motion_refrain") or "").strip().upper()[:10]
+        edl["suppress_hook_banner"] = False
         if not str(edl.get("hook_text") or "").strip():
-            # Preserve top video banner from existing metadata/caption without extra API calls.
-            raw_hook = (
-                str(item.get("ai_hook_text") or "").strip()
-                or str(item.get("ai_title") or "").strip()
-                or str(item.get("ig_caption") or "").strip().splitlines()[0]
-                if (item.get("ai_hook_text") or item.get("ai_title") or item.get("ig_caption"))
-                else ""
-            )
-            clean_hook = re.sub(r"#\S+|@\S+", "", raw_hook).strip(" |-–—:.,")
-            if clean_hook and not re.search(r"[\u0900-\u0D7F]", clean_hook):
-                edl["hook_text"] = clean_hook[:36].strip()
+            act = str(((edl.get("motion_design") or {}).get("analysis") or {}).get("activity", {}).get("primary") or "")
+            mood = str(((edl.get("motion_design") or {}).get("analysis") or {}).get("music", {}).get("mood") or "")
+            edl["hook_text"] = _derive_ig_hook_text(item, mood=mood, activity=act)
 
     if cfg.get("enable_captions", False) and not edl.get("motion_design"):
         try:

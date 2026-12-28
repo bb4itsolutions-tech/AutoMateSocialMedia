@@ -1,10 +1,26 @@
 "use client";
 
 import * as React from "react";
-import { Film, Play, Pause, Upload, Sparkles } from "lucide-react";
+import { Film, Play, Pause, Upload, Sparkles, Code2, CheckCircle2, Trash2, Wand2 } from "lucide-react";
 import {
-  API_BASE, activateIGReference, analyzeIGReference, compareIGReference, getLibrary, listIGReferences, learnIGLink,
-  type IGComparison, type IGProfile, type LibraryItem
+  API_BASE,
+  activateIGReference,
+  analyzeIGReference,
+  approveIGTechnique,
+  compareIGReference,
+  deleteIGTechnique,
+  getIGTechniqueCode,
+  getLibrary,
+  learnIGLink,
+  learnIGTechniquesFromFile,
+  learnIGTechniquesFromLink,
+  listIGReferences,
+  listIGTechniques,
+  previewIGTechnique,
+  type IGComparison,
+  type IGLearnedTechnique,
+  type IGProfile,
+  type LibraryItem,
 } from "@/lib/api";
 
 const button = "primary-button";
@@ -89,13 +105,23 @@ export function InstagramLab() {
   const [busy,setBusy] = React.useState("");
   const [message,setMessage] = React.useState("");
   const [pair,setPair] = React.useState<IGComparison | null>(null);
+  const [techniques, setTechniques] = React.useState<IGLearnedTechnique[]>([]);
+  const [techLink, setTechLink] = React.useState("");
+  const [techItem, setTechItem] = React.useState("");
+  const [techCodeId, setTechCodeId] = React.useState("");
+  const [techCode, setTechCode] = React.useState("");
+  const [techPreview, setTechPreview] = React.useState<{ id: string; url: string } | null>(null);
+  const [techNotice, setTechNotice] = React.useState("");
   const profile = profiles.find(p => p.id === key);
   const file = React.useRef<HTMLInputElement>(null);
+  const techFile = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     listIGReferences().then(r => {
       setProfiles(r.profiles); setThreshold(r.threshold); setKey(r.profiles[0]?.id || "");
     }).catch(() => setMessage("Could not load local references."));
+    listIGTechniques().then(r => setTechniques(r.techniques || []))
+      .catch(() => {});
     getLibrary().then(all => setItems(all.filter(i => i.source === "instagram")))
       .catch(() => setMessage("Could not load the library."));
   }, []);
@@ -214,6 +240,234 @@ export function InstagramLab() {
       </div>
       {pair && <Comparison pair={pair}/>}
     </section>}
+
+    <section className="glass-card space-y-4 rounded-2xl p-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-semibold">
+            <Wand2 size={19} className="text-emerald-300" />
+            Learned Smart Director Techniques
+          </h2>
+          <p className="mt-1 text-xs text-slate-400">
+            Extract reusable OpenCV effects from a reference Reel (Gemini runs once to learn; rendering &amp; scheduling stay 100% local). Review code &amp; preview before approving.
+          </p>
+        </div>
+        <button className="secondary-button" disabled={!!busy} onClick={() => techFile.current?.click()}>
+          <Upload size={15} />
+          Learn from MP4
+        </button>
+        <input
+          className="hidden"
+          type="file"
+          accept="video/*"
+          ref={techFile}
+          onChange={e => {
+            const source = e.target.files?.[0];
+            e.target.value = "";
+            if (!source) return;
+            void run("Extracting reusable OpenCV techniques with Gemini (runs once)…", async () => {
+              setTechNotice("");
+              const res = await learnIGTechniquesFromFile(source);
+              setTechniques(res.techniques || []);
+              const learned = res.result?.learned?.length || 0;
+              const failed = res.result?.failed?.length || 0;
+              const skipped = res.result?.skipped?.length || 0;
+              setTechNotice(`Saved ${learned} candidate(s)${skipped ? `, skipped ${skipped}` : ""}${failed ? `, ${failed} failed smoke test` : ""}.`);
+            });
+          }}
+        />
+      </div>
+
+      <form
+        className="flex flex-wrap gap-3"
+        onSubmit={e => {
+          e.preventDefault();
+          if (!techLink.trim() || busy) return;
+          void run("Fetching Reel and learning OpenCV techniques…", async () => {
+            setTechNotice("");
+            const res = await learnIGTechniquesFromLink(techLink.trim());
+            setTechniques(res.techniques || []);
+            setTechLink("");
+            const learned = res.result?.learned?.length || 0;
+            const failed = res.result?.failed?.length || 0;
+            const skipped = res.result?.skipped?.length || 0;
+            setTechNotice(`Saved ${learned} candidate(s)${skipped ? `, skipped ${skipped}` : ""}${failed ? `, ${failed} failed smoke test` : ""}.`);
+          });
+        }}
+      >
+        <input
+          type="url"
+          required
+          disabled={!!busy}
+          maxLength={2048}
+          className={select + " flex-1 basis-64"}
+          aria-label="Instagram Reel link for technique learner"
+          placeholder="https://www.instagram.com/reel/…"
+          value={techLink}
+          onChange={e => setTechLink(e.target.value)}
+        />
+        <button type="submit" className={button} disabled={!!busy || !techLink.trim()}>
+          <Sparkles size={15} />
+          Learn Techniques
+        </button>
+      </form>
+
+      {techNotice && <p className="text-xs text-emerald-300">{techNotice}</p>}
+
+      {techniques.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <select
+              disabled={!!busy}
+              aria-label="Library clip for technique preview"
+              className={select + " flex-1 basis-60"}
+              value={techItem}
+              onChange={e => {
+                setTechItem(e.target.value);
+                setTechPreview(null);
+              }}
+            >
+              <option value="">Select an Instagram clip to preview any technique</option>
+              {items.map(i => (
+                <option key={i.id} value={i.id}>
+                  {(i.title || i.ig_caption || i.filename || i.id).slice(0, 68)} · {i.id}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            {techniques.map(t => (
+              <div key={t.id} className="space-y-2.5 rounded-xl border border-white/10 bg-slate-950/60 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="truncate text-sm font-semibold text-white">{t.name || t.id}</h3>
+                    <p className="text-[11px] font-mono text-slate-400">{t.id}</p>
+                  </div>
+                  <span
+                    className={
+                      "shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium " +
+                      (t.approved
+                        ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
+                        : "border-amber-400/40 bg-amber-500/15 text-amber-200")
+                    }
+                  >
+                    {t.approved ? "Approved · Active" : "Candidate"}
+                  </span>
+                </div>
+
+                {t.look && <p className="text-xs text-slate-300">{t.look}</p>}
+                {t.not_possible && <p className="text-xs text-amber-300">Note: {t.not_possible}</p>}
+
+                <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-300">
+                  {t.length ? <span className="rounded bg-white/5 px-2 py-0.5">{t.length}s</span> : null}
+                  {t.when?.framing && <span className="rounded bg-white/5 px-2 py-0.5">framing: {t.when.framing}</span>}
+                  {t.when?.motion && <span className="rounded bg-white/5 px-2 py-0.5">motion: {t.when.motion}</span>}
+                  {t.when?.needs_face && <span className="rounded bg-white/5 px-2 py-0.5">needs face</span>}
+                  {(t.needs || []).map(n => (
+                    <span key={n} className="rounded bg-purple-500/15 px-2 py-0.5 text-purple-200">
+                      {n}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    className="secondary-button !px-2.5 !py-1.5 text-xs"
+                    onClick={() => {
+                      if (techCodeId === t.id) {
+                        setTechCodeId("");
+                        setTechCode("");
+                        return;
+                      }
+                      void run("Loading technique code…", async () => {
+                        const res = await getIGTechniqueCode(t.id);
+                        setTechCodeId(t.id);
+                        setTechCode(res.code);
+                      });
+                    }}
+                  >
+                    <Code2 size={13} />
+                    {techCodeId === t.id ? "Hide code" : "Review code"}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!!busy || !techItem}
+                    className="secondary-button !px-2.5 !py-1.5 text-xs"
+                    onClick={() =>
+                      void run(`Rendering ${t.id} preview…`, async () => {
+                        setTechPreview(null);
+                        const res = await previewIGTechnique(t.id, techItem);
+                        setTechPreview({ id: t.id, url: res.url });
+                      })
+                    }
+                  >
+                    <Play size={13} />
+                    Preview
+                  </button>
+
+                  {!t.approved && (
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      className={button + " !px-2.5 !py-1.5 text-xs"}
+                      onClick={() =>
+                        void run(`Verifying & approving ${t.id}…`, async () => {
+                          const res = await approveIGTechnique(t.id);
+                          setTechniques(res.techniques || []);
+                          setTechNotice(`Approved "${t.id}" — Smart Director can now pick it automatically (max 2 learned looks per video).`);
+                        })
+                      }
+                    >
+                      <CheckCircle2 size={13} />
+                      Approve
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    className="ml-auto rounded-lg border border-rose-500/30 px-2 py-1.5 text-xs text-rose-300 hover:bg-rose-500/15"
+                    onClick={() =>
+                      void run(`Deleting ${t.id}…`, async () => {
+                        const res = await deleteIGTechnique(t.id);
+                        setTechniques(res.techniques || []);
+                        if (techCodeId === t.id) {
+                          setTechCodeId("");
+                          setTechCode("");
+                        }
+                        if (techPreview?.id === t.id) setTechPreview(null);
+                      })
+                    }
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+
+                {techCodeId === t.id && techCode && (
+                  <pre className="max-h-64 overflow-auto rounded-lg border border-white/10 bg-black/70 p-3 text-[11px] leading-relaxed text-slate-200">
+                    {techCode}
+                  </pre>
+                )}
+
+                {techPreview?.id === t.id && (
+                  <video
+                    controls
+                    playsInline
+                    src={API_BASE + techPreview.url}
+                    className="max-h-[45vh] w-full rounded-xl bg-black object-contain"
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+
     {busy && <p role="status" className="text-sm text-purple-200">{busy}</p>}
     {message && <p role="alert" className="text-sm text-amber-200">{message}</p>}
   </div>;
