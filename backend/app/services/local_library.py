@@ -26,6 +26,58 @@ def library_dir() -> Path:
     return d
 
 
+def locked_previews_dir() -> Path:
+    d = Path(settings.VIDEOS_DIR).resolve().parent / "previews" / "locked"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def set_library_selected_edit(
+    item_id: str,
+    selected_edit: Optional[dict[str, Any]],
+) -> Optional[dict[str, Any]]:
+    """Persist or clear the user-selected edit (`3 edits` cut or `Preview`) on a library item and schedule queue."""
+    mp = _meta_path(item_id)
+    if not mp.is_file():
+        return None
+    try:
+        data = json.loads(mp.read_text(encoding="utf-8"))
+        if selected_edit is None:
+            data.pop("selected_edit", None)
+        else:
+            data["selected_edit"] = selected_edit
+        mp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+        sched_file = library_dir().parent / "schedule_queue.json"
+        if sched_file.is_file():
+            try:
+                queue = json.loads(sched_file.read_text(encoding="utf-8"))
+                changed = False
+                for q in queue:
+                    if q.get("library_item_id") == item_id and q.get("status") != "uploaded_scheduled":
+                        if selected_edit is None:
+                            if "selected_edit" in q:
+                                q.pop("selected_edit", None)
+                                changed = True
+                        else:
+                            q["selected_edit"] = {
+                                "source": selected_edit.get("source"),
+                                "style": selected_edit.get("style"),
+                                "cut_title": selected_edit.get("cut_title"),
+                                "cut_summary": selected_edit.get("cut_summary"),
+                                "selected_at": selected_edit.get("selected_at"),
+                            }
+                            changed = True
+                if changed:
+                    sched_file.write_text(json.dumps(queue, indent=2), encoding="utf-8")
+            except Exception:
+                pass
+        return get_library_item(item_id)
+    except Exception as exc:
+        logger.warning("Could not update selected_edit for %s: %s", item_id, exc)
+        return None
+
+
 def organize_library_folders() -> int:
     """Move any flat files in data/library/ into data/library/<platform>/<account>/ subfolders
     and update video_path/thumbnail_path in metadata JSON and schedule_queue.json.
@@ -448,6 +500,10 @@ def delete_library_item(item_id: str) -> bool:
     preview_mp4 = library_dir() / "_previews" / f"preview_{item_id}.mp4"
     if preview_mp4.is_file():
         preview_mp4.unlink(missing_ok=True)
+        deleted_any = True
+    locked_mp4 = locked_previews_dir() / f"locked_{item_id}.mp4"
+    if locked_mp4.is_file():
+        locked_mp4.unlink(missing_ok=True)
         deleted_any = True
 
     # Remove any non-uploaded entries for this deleted video from schedule_queue.json

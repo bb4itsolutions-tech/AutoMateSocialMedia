@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 
 from app.services.beat_sync import accent_weight
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 logger = logging.getLogger(__name__)
 
@@ -321,86 +321,136 @@ def _draw_kinetic_caption(
     return cv2.cvtColor(np.array(img.convert("RGB")), cv2.COLOR_RGB2BGR)
 
 
+_CTA_IMG_CACHE: dict[tuple[str, int, int], tuple[np.ndarray, np.ndarray, np.ndarray, tuple[int, int, int, int]]] = {}
+
+
 def _draw_subscribe_cta(frame: np.ndarray, text: str, progress: float) -> np.ndarray:
-    """Render a clean, notification-style white Subscribe card (inspired by reference Reels)."""
+    """Render a jitter-free frosted-glass Subscribe card in the Shorts safe zone above native mobile UI."""
     h, w = frame.shape[:2]
-    pulse = 1.0 + 0.03 * math.sin(progress * math.pi * 4)
     label = (text or "Subscribe for more").strip()
+    p = min(1.0, max(0.0, float(progress)))
 
-    ss = 2
-    max_label_w = int(w * 0.44)
-    font_size = max(14, int(w * 0.034 * pulse))
-    dummy = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
-    while font_size > 11:
-        f_test = _load_caption_font(font_size, needs_indic=any(ord(c) > 127 for c in label), weight="bold")
-        bb = dummy.textbbox((0, 0), label, font=f_test)
-        if (bb[2] - bb[0]) <= max_label_w:
-            break
-        font_size -= 1
+    # Smooth cubic spring entrance (0.00 -> 0.16) & gentle micro-glow pulse (zero integer font-size jitter!)
+    enter = 1.0 - (1.0 - min(1.0, p / 0.16)) ** 3 if p < 0.16 else 1.0
+    if enter <= 0.02:
+        return frame
+    slide_y = int(round((1.0 - enter) * h * 0.022))
+    btn_glow = 0.5 + 0.5 * math.sin(p * math.pi * 4.0)
 
-    hi_label_font = _load_caption_font(font_size * ss, needs_indic=any(ord(c) > 127 for c in label), weight="bold")
-    hi_btn_font = _load_caption_font(max(13, font_size) * ss, needs_indic=False, weight="bold")
+    cache_key = (label, w, h)
+    cached = _CTA_IMG_CACHE.get(cache_key)
+    if cached is None:
+        ss = 2
+        max_label_w = int(w * 0.46)
+        font_size = max(14, int(w * 0.034))
+        needs_ind = any(ord(c) > 127 for c in label)
+        dummy = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+        while font_size > 11:
+            f_test = _load_caption_font(font_size, needs_indic=needs_ind, weight="bold")
+            bb = dummy.textbbox((0, 0), label, font=f_test)
+            if (bb[2] - bb[0]) <= max_label_w:
+                break
+            font_size -= 1
 
-    lb_bb = dummy.textbbox((0, 0), label, font=hi_label_font)
-    btn_text = "Subscribe"
-    bt_bb = dummy.textbbox((0, 0), btn_text, font=hi_btn_font)
+        hi_label_font = _load_caption_font(font_size * ss, needs_indic=needs_ind, weight="bold")
+        hi_btn_font = _load_caption_font(max(13, font_size) * ss, needs_indic=False, weight="bold")
 
-    lw, lh = lb_bb[2] - lb_bb[0], lb_bb[3] - lb_bb[1]
-    bw, bh = bt_bb[2] - bt_bb[0], bt_bb[3] - bt_bb[1]
+        lb_bb = dummy.textbbox((0, 0), label, font=hi_label_font)
+        btn_text = "Subscribe"
+        bt_bb = dummy.textbbox((0, 0), btn_text, font=hi_btn_font)
 
-    btn_pad_x, btn_pad_y = int(16 * ss), int(8 * ss)
-    btn_w = bw + btn_pad_x * 2
-    btn_h = bh + btn_pad_y * 2
+        lw, lh = lb_bb[2] - lb_bb[0], lb_bb[3] - lb_bb[1]
+        bw, bh = bt_bb[2] - bt_bb[0], bt_bb[3] - bt_bb[1]
 
-    card_pad_x, card_pad_y = int(16 * ss), int(10 * ss)
-    gap = int(14 * ss)
-    card_w = card_pad_x * 2 + lw + gap + btn_w
-    card_h = max(lh, btn_h) + card_pad_y * 2
-    radius = int(14 * ss)
+        btn_pad_x, btn_pad_y = int(15 * ss), int(8 * ss)
+        btn_w = bw + btn_pad_x * 2
+        btn_h = bh + btn_pad_y * 2
 
-    canvas = Image.new("RGBA", (card_w + 20, card_h + 20), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(canvas)
+        card_pad_x, card_pad_y = int(16 * ss), int(10 * ss)
+        gap = int(13 * ss)
+        card_w = card_pad_x * 2 + lw + gap + btn_w
+        card_h = max(lh, btn_h) + card_pad_y * 2
+        radius = int(16 * ss)
+        pad_outer = 12 * ss
 
-    # Soft shadow
-    draw.rounded_rectangle([12, 14, 12 + card_w, 14 + card_h], radius=radius, fill=(0, 0, 0, 110))
-    # Clean frosted white card
-    draw.rounded_rectangle(
-        [10, 10, 10 + card_w, 10 + card_h],
-        radius=radius,
-        fill=(255, 255, 255, 242),
-        outline=(226, 232, 240, 255),
-        width=max(2, ss),
-    )
+        canvas = Image.new("RGBA", (card_w + pad_outer * 2, card_h + pad_outer * 2), (0, 0, 0, 0))
+        shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        ImageDraw.Draw(shadow).rounded_rectangle(
+            [pad_outer, pad_outer + 3 * ss, pad_outer + card_w, pad_outer + 3 * ss + card_h],
+            radius=radius,
+            fill=(0, 0, 0, 135),
+        )
+        canvas.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(4 * ss)))
 
-    # Dark label text
-    lx = 10 + card_pad_x - lb_bb[0]
-    ly = 10 + (card_h - lh) // 2 - lb_bb[1]
-    draw.text((lx, ly), label, font=hi_label_font, fill=(15, 23, 42, 255))
+        draw = ImageDraw.Draw(canvas)
+        # Sleek smoked-glass dark pill so white & red YouTube Subscribe pill pops on both bright & dark outfits
+        draw.rounded_rectangle(
+            [pad_outer, pad_outer, pad_outer + card_w, pad_outer + card_h],
+            radius=radius,
+            fill=(16, 18, 27, 198),
+            outline=(255, 255, 255, 92),
+            width=max(2, ss),
+        )
 
-    # Red Subscribe button pill inside card
-    bx0 = 10 + card_pad_x + lw + gap
-    by0 = 10 + (card_h - btn_h) // 2
-    draw.rounded_rectangle(
-        [bx0, by0, bx0 + btn_w, by0 + btn_h],
-        radius=int(8 * ss),
-        fill=(220, 38, 38, 255),
-    )
-    btx = bx0 + btn_pad_x - bt_bb[0]
-    bty = by0 + btn_pad_y - bt_bb[1]
-    draw.text((btx, bty), btn_text, font=hi_btn_font, fill=(255, 255, 255, 255))
+        glass_hi = Image.new("L", canvas.size, 0)
+        ImageDraw.Draw(glass_hi).rounded_rectangle(
+            [pad_outer, pad_outer, pad_outer + card_w, pad_outer + card_h],
+            radius=radius,
+            fill=255,
+        )
 
-    card_1x = canvas.resize(
-        (canvas.width // ss, canvas.height // ss),
-        resample=Image.Resampling.LANCZOS,
-    )
+        lx = pad_outer + card_pad_x - lb_bb[0]
+        ly = pad_outer + (card_h - lh) // 2 - lb_bb[1]
+        draw.text((lx, ly), label, font=hi_label_font, fill=(248, 250, 252, 255))
 
-    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    img = Image.fromarray(rgb).convert("RGBA")
-    px = max(8, (w - card_1x.width) // 2)
-    py = max(8, min(h - card_1x.height - 12, int(h * 0.76) - card_1x.height // 2))
-    img.alpha_composite(card_1x, dest=(px, py))
+        bx0 = pad_outer + card_pad_x + lw + gap
+        by0 = pad_outer + (card_h - btn_h) // 2
+        draw.rounded_rectangle(
+            [bx0, by0, bx0 + btn_w, by0 + btn_h],
+            radius=int(10 * ss),
+            fill=(228, 30, 42, 255),
+        )
+        btx = bx0 + btn_pad_x - bt_bb[0]
+        bty = by0 + btn_pad_y - bt_bb[1]
+        draw.text((btx, bty), btn_text, font=hi_btn_font, fill=(255, 255, 255, 255))
 
-    return cv2.cvtColor(np.array(img.convert("RGB")), cv2.COLOR_RGB2BGR)
+        card_1x = canvas.resize((canvas.width // ss, canvas.height // ss), resample=Image.Resampling.LANCZOS)
+        glass_1x = glass_hi.resize((canvas.width // ss, canvas.height // ss), resample=Image.Resampling.LANCZOS)
+        arr = np.array(card_1x, dtype=np.float32)
+        bgr_f = arr[:, :, 2::-1].copy()
+        alpha_f = (arr[:, :, 3:4] / 255.0).copy()
+        glass_f = (np.array(glass_1x, dtype=np.float32)[:, :, None] / 255.0).copy()
+        btn_box_1x = (bx0 // ss, by0 // ss, (bx0 + btn_w) // ss, (by0 + btn_h) // ss)
+        if len(_CTA_IMG_CACHE) > 24:
+            _CTA_IMG_CACHE.clear()
+        cached = (bgr_f, alpha_f, glass_f, btn_box_1x)
+        _CTA_IMG_CACHE[cache_key] = cached
+
+    bgr_f, alpha_f, glass_f, (bx0, by0, bx1, by1) = cached
+    ch, cw = bgr_f.shape[:2]
+    px = max(4, (w - cw) // 2)
+    # Placed at 74% height — safely above YouTube Shorts' bottom @channel + title overlay (81%..96%)
+    py = max(8, min(h - ch - 8, int(h * 0.74) - ch // 2 + slide_y))
+    y1, x1 = min(h, py + ch), min(w, px + cw)
+    rh, rw = y1 - py, x1 - px
+    if rh <= 2 or rw <= 2:
+        return frame
+
+    out = frame.copy()
+    roi = out[py:y1, px:x1]
+    blurred = cv2.GaussianBlur(roi, (0, 0), 6.5)
+    g_mask = glass_f[:rh, :rw] * enter
+    frosted = roi.astype(np.float32) * (1.0 - g_mask) + blurred.astype(np.float32) * g_mask
+
+    ov_bgr = bgr_f[:rh, :rw]
+    if btn_glow > 0.05 and by1 <= rh and bx1 <= rw:
+        ov_bgr = ov_bgr.copy()
+        ov_bgr[by0:by1, bx0:bx1, 2] = np.clip(ov_bgr[by0:by1, bx0:bx1, 2] + 18.0 * btn_glow, 0, 255)
+        ov_bgr[by0:by1, bx0:bx1, 1] = np.clip(ov_bgr[by0:by1, bx0:bx1, 1] + 8.0 * btn_glow, 0, 255)
+    a_mask = alpha_f[:rh, :rw] * enter
+    comp = frosted * (1.0 - a_mask) + ov_bgr * a_mask
+    out[py:y1, px:x1] = np.clip(comp, 0, 255).astype(np.uint8)
+    return out
 
 # 4x4 Bayer matrix normalized to [-0.5, 0.5] for fast vectorized ordered dithering
 _BAYER_4X4 = (
@@ -583,7 +633,7 @@ def _apply_camera_transform(
         ],
         dtype=np.float32,
     )
-    return cv2.warpAffine(frame, mat, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return cv2.warpAffine(frame, mat, (w, h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
 
 
 def _is_single_standing_person(person_mask: np.ndarray) -> bool:
@@ -905,93 +955,187 @@ def _load_emoji_font(size: int) -> Optional[ImageFont.FreeTypeFont]:
     return None
 
 
-def _draw_hook_banner(frame: np.ndarray, text: str, t_sec: float) -> np.ndarray:
-    """Render a top banner in the Shorts safe zone."""
+_BANNER_FAST_CACHE: dict[tuple[str, int, int], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+_HOOK_ACCENT_WORDS = {
+    "wait", "watch", "smile", "turn", "twist", "end", "blink", "cut", "transition",
+    "caught", "different", "notice", "second", "2nd", "3rd", "look", "secret", "sudden",
+    "reaction", "replay", "best", "won", "switch", "drop",
+}
+
+
+def _is_accent_word(token: str) -> bool:
+    stripped = re.sub(r"[^a-zA-Z0-9:]", "", token).lower()
+    if not stripped:
+        return False
+    if stripped in _HOOK_ACCENT_WORDS or ":" in stripped or stripped.isdigit():
+        return True
+    return False
+
+
+def _draw_hook_banner(
+    frame: np.ndarray,
+    text: str,
+    t_sec: float,
+    total_sec: float = 0.0,
+    face_top: Optional[float] = None,
+) -> np.ndarray:
+    """Render a frosted-glass 2-tone editorial Hook Pill in the YouTube Shorts safe zone during the swipe-stopper window."""
     clean = (text or "").strip()
-    if not clean:
+    if not clean or t_sec < 0.0:
         return frame
+
+    # Swipe-stopper retention window: hook the first 3.6–4.6s, then exit cleanly so the subject & CTA breathe!
+    if total_sec > 0.0:
+        if total_sec > 5.6:
+            hook_window = min(4.6, max(3.6, total_sec * 0.36))
+        else:
+            hook_window = max(2.0, total_sec - 1.2)
+        if t_sec >= hook_window:
+            return frame
+        rem = hook_window - t_sec
+    else:
+        rem = 99.0
+
     h, w = frame.shape[:2]
-    alpha_mul = 1.0
-    if t_sec < 0.25:
-        alpha_mul = max(0.15, t_sec / 0.25)
+    enter_u = min(1.0, max(0.0, t_sec / 0.28))
+    enter_k = 1.0 - (1.0 - enter_u) ** 3
+    exit_u = min(1.0, max(0.0, rem / 0.42))
+    exit_k = 1.0 - (1.0 - exit_u) ** 3
+    alpha_mul = max(0.0, min(1.0, enter_k * exit_k))
     if alpha_mul <= 0.02:
         return frame
 
+    slide_y = int(round(-(1.0 - enter_k) * h * 0.016 - (1.0 - exit_k) * h * 0.012))
+
     cache_key = (clean, w, h)
-    base_banner = _BANNER_IMG_CACHE.get(cache_key)
-    if base_banner is None:
+    cached = _BANNER_FAST_CACHE.get(cache_key)
+    if cached is None:
         needs_indic = any(0x0900 <= ord(c) <= 0x0D7F for c in clean)
         ss = 2
-        runs = _split_emoji_runs(clean)
-        font_size = max(16, int(w * 0.044))
+        # Tokenize preserving spaces so 2-tone keyword accents render seamlessly alongside emojis
+        tokens = re.findall(r"\S+|\s+", clean)
+        has_trigger = any(_is_accent_word(tok) for tok in tokens if not tok.isspace())
+        non_space_idxs = [
+            idx for idx, tok in enumerate(tokens)
+            if not tok.isspace() and any(ch.isalnum() for ch in tok)
+        ]
+        fallback_accent_idx = non_space_idxs[-1] if non_space_idxs and not has_trigger and not needs_indic else -1
+
+        font_size = max(15, int(w * 0.040))
         dummy = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
 
-        def _measure_runs(sz: int) -> tuple[int, int, Any, Any, list[tuple[bool, str, int, int, int, int]]]:
+        def _measure_tokens(sz: int) -> tuple[int, int, int, Any, list[tuple[bool, bool, str, int, int, int, int]]]:
             tf = _load_caption_font(sz, needs_indic=needs_indic, weight="bold")
             ef = _load_emoji_font(sz) or tf
             cur_x = 0
             min_y, max_y = 0, 0
-            measured: list[tuple[bool, str, int, int, int, int]] = []
-            for is_em, chunk in runs:
-                fnt = ef if is_em else tf
-                bb = dummy.textbbox((0, 0), chunk, font=fnt)
-                cw_r = max(1, bb[2] - bb[0])
-                measured.append((is_em, chunk, cur_x, bb[0], bb[1], bb[3]))
-                min_y = min(min_y, bb[1])
-                max_y = max(max_y, bb[3])
-                adv = dummy.textlength(chunk, font=fnt) if hasattr(dummy, "textlength") else cw_r
-                cur_x += int(round(adv))
+            measured: list[tuple[bool, bool, str, int, int, int, int]] = []
+            for t_idx, tok in enumerate(tokens):
+                accent = (_is_accent_word(tok) if has_trigger else (t_idx == fallback_accent_idx))
+                for is_em, chunk in _split_emoji_runs(tok):
+                    fnt = ef if is_em else tf
+                    bb = dummy.textbbox((0, 0), chunk, font=fnt)
+                    cw_r = max(1, bb[2] - bb[0])
+                    measured.append((is_em, accent and not is_em, chunk, cur_x, bb[0], bb[1], bb[3]))
+                    if not chunk.isspace():
+                        min_y = min(min_y, bb[1])
+                        max_y = max(max_y, bb[3])
+                    adv = dummy.textlength(chunk, font=fnt) if hasattr(dummy, "textlength") else cw_r
+                    cur_x += int(round(adv))
             return max(1, cur_x), max(1, max_y - min_y), min_y, (tf, ef), measured
 
         while font_size > 12:
-            tw_1x, _, _, _, _ = _measure_runs(font_size)
-            if tw_1x <= int(w * 0.80):
+            tw_1x, _, _, _, _ = _measure_tokens(font_size)
+            if tw_1x <= int(w * 0.78):
                 break
             font_size -= 1
 
-        tw, th, min_y, (hi_font, hi_emoji), measured = _measure_runs(font_size * ss)
-        pad_x, pad_y = int(18 * ss), int(11 * ss)
-        cw, ch = tw + pad_x * 2, th + pad_y * 2
+        tw, th, min_y, (hi_font, hi_emoji), measured = _measure_tokens(font_size * ss)
+        dot_r = max(4, int(font_size * 0.22)) * ss
+        dot_gap = int(10 * ss)
+        pad_x, pad_y = int(18 * ss), int(10 * ss)
+        cw = tw + pad_x * 2 + dot_r * 2 + dot_gap
+        ch = th + pad_y * 2
+        radius = ch // 2  # true sleek editorial capsule pill
+        pad_outer = 12 * ss
 
-        canvas = Image.new("RGBA", (cw + 20, ch + 20), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(canvas)
-        draw.rounded_rectangle([12, 14, 12 + cw, 14 + ch], radius=int(14 * ss), fill=(0, 0, 0, 130))
-        draw.rounded_rectangle(
-            [10, 10, 10 + cw, 10 + ch],
-            radius=int(14 * ss),
-            fill=(15, 23, 42, 220),
-            outline=(250, 204, 21, 245),
-            width=max(2, ss + 1),
+        canvas = Image.new("RGBA", (cw + pad_outer * 2, ch + pad_outer * 2), (0, 0, 0, 0))
+        shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        ImageDraw.Draw(shadow).rounded_rectangle(
+            [pad_outer, pad_outer + 3 * ss, pad_outer + cw, pad_outer + 3 * ss + ch],
+            radius=radius,
+            fill=(0, 0, 0, 125),
         )
-        base_x = 10 + pad_x
-        base_y = 10 + pad_y - min_y
-        for is_em, chunk, rx, bx0, _, _ in measured:
+        canvas.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(4 * ss)))
+
+        draw = ImageDraw.Draw(canvas)
+        # Smoked glass interior + refined champagne-pearl 1.5px specular border
+        draw.rounded_rectangle(
+            [pad_outer, pad_outer, pad_outer + cw, pad_outer + ch],
+            radius=radius,
+            fill=(14, 17, 26, 176),
+            outline=(255, 236, 185, 165),
+            width=max(2, ss),
+        )
+
+        glass_hi = Image.new("L", canvas.size, 0)
+        ImageDraw.Draw(glass_hi).rounded_rectangle(
+            [pad_outer, pad_outer, pad_outer + cw, pad_outer + ch],
+            radius=radius,
+            fill=255,
+        )
+
+        # Left champagne accent indicator dot
+        dcx = pad_outer + pad_x + dot_r
+        dcy = pad_outer + ch // 2
+        draw.ellipse([dcx - dot_r, dcy - dot_r, dcx + dot_r, dcy + dot_r], fill=(255, 214, 102, 255))
+
+        base_x = pad_outer + pad_x + dot_r * 2 + dot_gap
+        base_y = pad_outer + pad_y - min_y
+        for is_em, is_acc, chunk, rx, bx0, _, _ in measured:
+            tx = base_x + rx - bx0
             if is_em and hi_emoji is not hi_font:
                 try:
-                    draw.text((base_x + rx - bx0, base_y), chunk, font=hi_emoji, embedded_color=True)
+                    draw.text((tx, base_y), chunk, font=hi_emoji, embedded_color=True)
                 except TypeError:
-                    draw.text((base_x + rx - bx0, base_y), chunk, font=hi_emoji, fill=(255, 255, 255, 255))
+                    draw.text((tx, base_y), chunk, font=hi_emoji, fill=(255, 255, 255, 255))
             else:
-                draw.text((base_x + rx - bx0, base_y), chunk, font=hi_font, fill=(255, 255, 255, 255))
+                # Subtle crisp drop shadow + 2-tone snow white / champagne-gold accent
+                draw.text((tx, base_y + ss), chunk, font=hi_font, fill=(0, 0, 0, 145))
+                col = (255, 224, 122, 255) if is_acc else (255, 255, 255, 255)
+                draw.text((tx, base_y), chunk, font=hi_font, fill=col)
 
-        base_banner = canvas.resize((canvas.width // ss, canvas.height // ss), resample=Image.Resampling.LANCZOS)
-        if len(_BANNER_IMG_CACHE) > 24:
-            _BANNER_IMG_CACHE.clear()
-        _BANNER_IMG_CACHE[cache_key] = base_banner
+        banner_1x = canvas.resize((canvas.width // ss, canvas.height // ss), resample=Image.Resampling.LANCZOS)
+        glass_1x = glass_hi.resize((canvas.width // ss, canvas.height // ss), resample=Image.Resampling.LANCZOS)
+        arr = np.array(banner_1x, dtype=np.float32)
+        bgr_f = arr[:, :, 2::-1].copy()
+        alpha_f = (arr[:, :, 3:4] / 255.0).copy()
+        glass_f = (np.array(glass_1x, dtype=np.float32)[:, :, None] / 255.0).copy()
+        if len(_BANNER_FAST_CACHE) > 32:
+            _BANNER_FAST_CACHE.clear()
+        cached = (bgr_f, alpha_f, glass_f)
+        _BANNER_FAST_CACHE[cache_key] = cached
 
-    banner_1x = base_banner
-    if alpha_mul < 0.99:
-        banner_1x = base_banner.copy()
-        r, g, b, a = banner_1x.split()
-        a = a.point(lambda p: int(p * alpha_mul))
-        banner_1x = Image.merge("RGBA", (r, g, b, a))
+    bgr_f, alpha_f, glass_f = cached
+    bh, bw = bgr_f.shape[:2]
+    px = max(6, (w - bw) // 2)
+    # YouTube Shorts Safe Zone: 0.088*h clears top Search/Subscriptions UI; drops to 0.67*h if tight closeup face is at top!
+    target_y_ratio = 0.67 if (face_top is not None and 0.0 <= face_top < 0.125) else 0.088
+    py = max(8, min(h - bh - 8, int(h * target_y_ratio) + slide_y))
+    y1, x1 = min(h, py + bh), min(w, px + bw)
+    rh, rw = y1 - py, x1 - px
+    if rh <= 2 or rw <= 2:
+        return frame
 
-    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    img = Image.fromarray(rgb).convert("RGBA")
-    px = max(8, (w - banner_1x.width) // 2)
-    py = max(12, int(h * 0.055))
-    img.alpha_composite(banner_1x, dest=(px, py))
-    return cv2.cvtColor(np.array(img.convert("RGB")), cv2.COLOR_RGB2BGR)
+    out = frame.copy()
+    roi = out[py:y1, px:x1]
+    blurred = cv2.GaussianBlur(roi, (0, 0), 7.5)
+    g_mask = glass_f[:rh, :rw] * alpha_mul
+    frosted = roi.astype(np.float32) * (1.0 - g_mask) + blurred.astype(np.float32) * g_mask
+    a_mask = alpha_f[:rh, :rw] * alpha_mul
+    comp = frosted * (1.0 - a_mask) + bgr_f[:rh, :rw] * a_mask
+    out[py:y1, px:x1] = np.clip(comp, 0, 255).astype(np.uint8)
+    return out
 
 
 def _draw_neon_doodle(
@@ -1151,12 +1295,22 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
         "0:v:0",
         "-map",
         "1:a:0?",
+        "-sws_flags",
+        "lanczos+accurate_rnd+full_chroma_int+full_chroma_inp",
         "-c:v",
         "libx264",
         "-preset",
-        "medium" if source_quality else "fast",
+        "medium",
         "-crf",
-        "15" if source_quality else "18",
+        "14",
+        "-profile:v",
+        "high",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-colorspace",
+        "bt709",
         "-pix_fmt",
         "yuv420p",
         *audio_options,
@@ -1203,7 +1357,7 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
             if not ret:
                 break
             if frame.shape[1] != w or frame.shape[0] != h:
-                frame = cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
+                frame = cv2.resize(frame, (w, h), interpolation=cv2.INTER_LANCZOS4)
 
             t_src = src_frame_idx / fps
             t_out = out_frame_idx / fps
@@ -1370,9 +1524,9 @@ def _render_fx_sync(input_path: str, output_path: str, edl: dict[str, Any]) -> s
                 elif s["effect"] == "crt":
                     frame = _apply_crt(frame, float(s.get("intensity", 0.7)))
 
-            hook_end = float(edl.get("hook_duration", duration_sec + 1))
+            hook_end = float(edl.get("hook_duration", min(4.6, max(3.6, duration_sec * 0.36))))
             if edl.get("render_hook_banner") and edl.get("hook_text") and t_out < hook_end:
-                frame = _draw_hook_banner(frame, str(edl["hook_text"]), min(t_out, hook_end - t_out))
+                frame = _draw_hook_banner(frame, str(edl["hook_text"]), t_out, total_sec=duration_sec)
 
             # 7. Animated neon doodles
             for s in active:

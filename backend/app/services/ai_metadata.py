@@ -17,7 +17,7 @@ from google.genai import types
 
 from app.config import settings
 from app.services.gemini_pool import get_gemini_keys, run_with_gemini_keys
-from app.services.hook_formulas import format_youtube_growth_rules, humanize_text
+from app.services.hook_formulas import format_hook_prompt_guide, format_youtube_growth_rules, humanize_text
 from app.services.learning_memory import (
     _HEX_TITLE_RE as _HEX_LINE_RE,
     get_recent_channel_titles,
@@ -37,7 +37,42 @@ _NOISE_LINE_RE = re.compile(
     r"^(?:video|reel|post)\s+by\s+@?\S+$|^follow\s+for\s+more\b|^link\s+in\s+bio\b|^(?:good\s+(?:morning|night)(?:\s+(?:everyone|all|friends|guys))?)\b",
     re.IGNORECASE,
 )
-_GEMINI_MODELS = ("gemini-3-flash-preview", "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+_GEMINI_MODELS = ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+
+_SPAM_HASHTAGS = {
+    "fyp", "foryou", "foryoupage", "fypage", "fy", "viral100k", "viralvideos",
+    "follow4follow", "f4f", "followforfollow", "like4like", "l4l", "likeforlike",
+    "explore", "explorepage", "instagood", "instadaily", "instagram", "igers",
+    "photooftheday", "reelkarofeelkaro", "reelitfeelit", "trendingnow", "instalike",
+}
+
+_NICHE_TAG_CLUSTERS: tuple[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        ("saree", "lehenga", "kurti", "ethnic", "bindi", "jhumka", "dupatta", "traditional", "desi", "చీర"),
+        ("indian fashion", "saree look", "ethnic wear", "desi aesthetic", "traditional outfit", "outfit ideas"),
+        ("#IndianFashion", "#EthnicLook", "#DesiAesthetic"),
+    ),
+    (
+        ("dance", "choreo", "rhythm", "beat", "groove", "velocity", "music", "song", "డ్యాన్స్", "పాట"),
+        ("dance shorts", "beat sync edit", "trending song shorts", "music edit", "rhythm edit"),
+        ("#DanceShorts", "#BeatSync", "#TrendingSong"),
+    ),
+    (
+        ("crimson", "emerald", "velvet", "golden", "rose", "royal", "lavender", "coral", "midnight", "ivory", "dress", "outfit", "look", "style", "fashion", "transition", "turn", "glam"),
+        ("outfit transition", "fashion shorts", "aesthetic edit", "style inspiration", "portrait reel", "glow up"),
+        ("#OutfitInspo", "#AestheticEdit", "#StyleShorts"),
+    ),
+    (
+        ("smile", "blush", "reaction", "eyes", "expression", "laugh", "caught", "twist", "నవ్వు"),
+        ("cute reaction", "wholesome moment", "caught on camera", "relatable shorts"),
+        ("#CuteMoments", "#Relatable", "#ViralEdit"),
+    ),
+    (
+        ("rain", "monsoon", "coffee", "chai", "window", "evening", "cozy", "walk", "breeze", "వాన", "కాఫీ"),
+        ("cozy aesthetic", "golden hour aesthetic", "cinematic shorts", "moody vlog"),
+        ("#CozyVibes", "#GoldenHour", "#AestheticShorts"),
+    ),
+)
 
 _FALLBACK_HOOK_POOL = (
     "Wait Until You Catch This Moment ✨",
@@ -84,10 +119,73 @@ def _extract_hashtags(text: str) -> list[str]:
     tags: list[str] = []
     for match in _HASHTAG_RE.findall(text or ""):
         lower = match.lower()
-        if lower not in seen and len(lower) > 1:
+        if lower not in seen and len(lower) > 1 and lower not in _SPAM_HASHTAGS:
             seen.add(lower)
             tags.append(lower)
     return tags
+
+
+def build_smart_seo_tags(
+    raw_tags: Any,
+    context_text: str = "",
+    narration_lang: str = "",
+) -> tuple[str, list[str]]:
+    """Build a 3-tier YouTube Shorts SEO tag pyramid + 4 clean description hashtags matched to video content."""
+    if isinstance(raw_tags, list):
+        ai_items = [str(t).strip().lstrip("#") for t in raw_tags if str(t).strip()]
+    elif isinstance(raw_tags, str):
+        ai_items = [t.strip().lstrip("#") for t in raw_tags.split(",") if t.strip()]
+    else:
+        ai_items = []
+
+    low_ctx = (context_text or "").lower()
+    # Tier 1: Mandatory YouTube Shorts shelf triggers
+    tier1 = ["shorts", "youtubeshorts", "ytshorts"]
+    # Tier 2: Content-matched niche tags (never dump 'storytime/minivlog' onto silent fashion Reels!)
+    tier2: list[str] = []
+    desc_hashtags: list[str] = ["#Shorts"]
+
+    if narration_lang == "telugu":
+        tier2.extend(["telugu shorts", "telugu minivlog", "telugu storytime", "hyderabad vlog", "telugu trending"])
+        desc_hashtags.extend(["#TeluguShorts", "#TeluguVlog", "#TrendingShorts"])
+    elif narration_lang == "hindi":
+        tier2.extend(["hindi shorts", "hindi minivlog", "desi storytime", "hindi trending"])
+        desc_hashtags.extend(["#HindiShorts", "#DesiVlog", "#TrendingShorts"])
+
+    for triggers, cluster_tags, cluster_hashes in _NICHE_TAG_CLUSTERS:
+        if any(k in low_ctx for k in triggers):
+            tier2.extend(cluster_tags)
+            for ch in cluster_hashes:
+                if ch not in desc_hashtags and len(desc_hashtags) < 4:
+                    desc_hashtags.append(ch)
+
+    if not tier2:
+        tier2.extend(["aesthetic shorts", "fashion edit", "portrait transition", "lifestyle shorts"])
+    while len(desc_hashtags) < 4:
+        for fallback_h in ("#YouTubeShorts", "#AestheticEdit", "#TrendingShorts", "#ViralShorts"):
+            if fallback_h not in desc_hashtags:
+                desc_hashtags.append(fallback_h)
+                break
+
+    # Tier 3: Cleaned AI tags + source topic hashtags + high-intent discovery long-tail
+    clean_ai = [
+        t for t in ai_items
+        if 2 <= len(t) <= 34 and t.lower() not in _SPAM_HASHTAGS
+        and not (narration_lang == "english" and t.lower() in {"storytime", "minivlog", "dailyvlog"} and "story" not in low_ctx)
+    ]
+    src_hashes = _extract_hashtags(context_text)
+    tier3 = ["viral shorts", "trending shorts", "visual edit", "short video"]
+
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for candidate in [*tier1, *tier2[:8], *clean_ai, *src_hashes[:4], *tier3]:
+        key = candidate.strip().lower()
+        if key and key not in seen and key not in _SPAM_HASHTAGS:
+            seen.add(key)
+            ordered.append(candidate.strip())
+        if len(ordered) >= 18:
+            break
+    return ", ".join(ordered), desc_hashtags[:4]
 
 
 def _normalize_tags(raw_tags: Any) -> str:
@@ -160,9 +258,11 @@ def _fallback_metadata(
     ig_caption: str,
     ig_username: str,
     recent_keys: Optional[set[str]] = None,
+    visual_context: str = "",
 ) -> dict[str, str]:
     clean_caption = (ig_caption or "").strip()
     used_keys = recent_keys or set()
+    combined_ctx = f"{clean_caption} {visual_context}".strip()
 
     no_hash = re.sub(r"#\S+", "", clean_caption).strip()
     first_line = no_hash.splitlines()[0].strip() if no_hash else ""
@@ -170,32 +270,50 @@ def _fallback_metadata(
     if first_line and not _is_weak_or_duplicate_title(first_line, used_keys)[0]:
         title = _diversify_title_emoji(
             first_line[:49] + ("..." if len(first_line) > 49 else ""),
-            clean_caption,
+            combined_ctx,
         )
     else:
+        # Build visual-grounded curiosity hooks when local computer-vision telemetry is present
+        dynamic_pool: list[str] = []
+        m_col = re.search(r"outfit_color=([a-z ]+)", visual_context, re.IGNORECASE)
+        m_smile = re.search(r"smile_at=(\d+(?:\.\d+)?)s", visual_context, re.IGNORECASE)
+        m_shots = re.search(r"shots=(\d+)", visual_context, re.IGNORECASE)
+        color_lbl = m_col.group(1).strip() if m_col else ""
+        if m_smile and float(m_smile.group(1)) >= 2.2:
+            sec_i = int(round(float(m_smile.group(1))))
+            dynamic_pool.append(f"Wait For That Smile At 0:{sec_i:02d} ✨")
+            dynamic_pool.append("Watch Her Expression Change Here 🌸")
+        if color_lbl and color_lbl not in {"neutral", "classic"}:
+            dynamic_pool.append(f"That {color_lbl.title()} Look Hit Different 🦋")
+            dynamic_pool.append(f"Wait For The Turn In {color_lbl.title()} ✨")
+        if m_shots and int(m_shots.group(1)) >= 3:
+            dynamic_pool.append("Don't Blink On The 2nd Cut 👀")
+            dynamic_pool.append("Which Transition Won — 1, 2 Or 3? ✨")
+        base_pool = dynamic_pool + list(_FALLBACK_HOOK_POOL)
         candidates = [
-            c for c in _FALLBACK_HOOK_POOL
+            c for c in base_pool
             if normalize_title_key(c) not in used_keys
-        ] or list(_FALLBACK_HOOK_POOL)
-        idx = sum(ord(ch) for ch in (clean_caption + ig_username)) % len(candidates)
+        ] or base_pool
+        idx = sum(ord(ch) for ch in (combined_ctx + ig_username or "reel")) % len(candidates)
         title = candidates[idx]
 
-    hashtags = _extract_hashtags(clean_caption)
-    for t in _DEFAULT_SEO_TAGS:
-        if t not in hashtags:
-            hashtags.append(t)
-    tags_str = ", ".join(hashtags[:16])
-
-    desc_body = "" if _is_weak_or_duplicate_title(no_hash[:60], set())[0] else no_hash[:220].strip()
+    tags_str, desc_hashes = build_smart_seo_tags([], combined_ctx, narration_lang="english")
+    desc_body = "" if _is_weak_or_duplicate_title(no_hash[:60], set())[0] else no_hash[:200].strip()
     desc_body = desc_body or title
-    top_hash = " ".join(f"#{h}" for h in hashtags[:5])
-    description = f"{desc_body}\n\nHit subscribe so you don't miss tomorrow's drop!\n{top_hash}".strip()
+    top_hash = " ".join(desc_hashes)
+    description = (
+        f"{desc_body}\n"
+        "Which moment caught your eye first? Drop it in the comments!\n"
+        "Hit subscribe so you don't miss tomorrow's edit.\n"
+        f"{top_hash}"
+    ).strip()
 
+    hook_txt = re.sub(r"\s+", " ", title).strip()[:34]
     return {
         "ai_title": title[:52],
         "ai_description": description,
         "ai_tags": tags_str,
-        "ai_hook_text": title[:36],
+        "ai_hook_text": hook_txt,
     }
 
 
@@ -299,8 +417,16 @@ def _build_metadata_prompt(
     recent_titles: Optional[list[str]] = None,
     rejected_feedback: str = "",
     narration_language: str = "",
+    visual_context: str = "",
 ) -> str:
     yt_rules = format_youtube_growth_rules()
+    hook_guide = format_hook_prompt_guide()
+    hook_guide_block = f"\n{hook_guide}\n" if hook_guide else ""
+    visual_block = (
+        f"\nVERIFIED LOCAL COMPUTER-VISION TELEMETRY FOR THIS EXACT VIDEO:\n{visual_context}\n"
+        if visual_context.strip()
+        else ""
+    )
     memory_block = f"\n{learning_context}\n" if learning_context.strip() else ""
     transcript_block = f"\nSpoken dialogue / audio transcript:\n{transcript}\n" if transcript.strip() else ""
     recent_block = ""
@@ -365,7 +491,9 @@ def _build_metadata_prompt(
         "- NEVER include numbers or part labels like '1.', '2.', 'Part 1/2/3/4', raw source captions, @handles, hex filenames, or example titles from memory.\n"
         "- NEVER write third-person narrator summaries ('In this video...', 'She shares...', 'The creator shows...').\n"
         "- Write in FIRST-PERSON ('I', 'my' or Telugu first-person) or directly to the viewer.\n\n"
-        f"{yt_rules}\n\n"
+        f"{yt_rules}\n"
+        f"{hook_guide_block}\n"
+        f"{visual_block}"
         f"{memory_block}"
         f"{recent_block}"
         f"{transcript_block}"
@@ -373,9 +501,9 @@ def _build_metadata_prompt(
         f"Cleaned source context (optional hint only — NEVER copy generic lines): {clean_caption}\n\n"
         "Return ONLY valid JSON with keys:\n"
         '- "ai_title": unique, curiosity-driven YouTube Short title STRICTLY under 52 characters anchored to what happens in THIS video with a matching cute emoji (avoid ❤️).\n'
-        '- "ai_hook_text": 3 to 6 word on-screen top hook (STRICTLY under 36 characters) creating instant curiosity in the first 1.5 seconds.\n'
-        '- "ai_description": 2 engaging creator lines teasing the moment + a question for comments + a Value-Exchange Subscribe CTA + 4 to 6 targeted hashtags including #Shorts.\n'
-        '- "ai_tags": array of 15 to 20 rich YouTube SEO keyword tags (strings without #) covering the scene, emotion, outfit/vibe, language/region, and Shorts discovery.\n'
+        '- "ai_hook_text": 4 to 6 word open-loop top video banner hook (STRICTLY under 34 characters, e.g. "Wait for that smile at 0:07 ✨" or "Don\'t blink on the 2nd cut 👀") — NEVER passive labels like "Golden hour glow".\n'
+        '- "ai_description": 2 engaging creator lines teasing the moment + a short comment question + a Value-Exchange Subscribe CTA + 4 targeted hashtags including #Shorts.\n'
+        '- "ai_tags": array of 16 to 18 high-intent YouTube Shorts SEO search tags (strings without #, zero spam tags like fyp/foryou/viral100k) covering shelf triggers, exact visual niche/outfit/edit style, and mood.\n'
     )
 
 
@@ -420,27 +548,31 @@ def _format_ai_result(
     ig_username: str,
     clean_user: str,
     recent_titles: Optional[list[str]] = None,
+    narration_lang: str = "",
+    visual_context: str = "",
 ) -> dict[str, str]:
     title = (parsed.get("ai_title") or parsed.get("title") or "").strip()
     description = (parsed.get("ai_description") or parsed.get("description") or "").strip()
     hook_text = (parsed.get("ai_hook_text") or parsed.get("hook_text") or title).strip()
-    tags = _normalize_tags(parsed.get("ai_tags") or parsed.get("tags") or [])
 
     if not title:
         raise ValueError("AI returned empty title")
 
-    fallback = _fallback_metadata(ig_caption, ig_username)
-    if not tags or len(tags.split(",")) < 5:
-        merged = _normalize_tags(f"{tags}, {fallback['ai_tags']}")
-        tags = merged
-
-    ctx_for_emoji = f"{description} {ig_caption}"
-    clean_title = _diversify_title_emoji(humanize_text(title), ctx_for_emoji, recent_titles)[:65]
-    clean_hook = _diversify_title_emoji(humanize_text(hook_text), ctx_for_emoji, recent_titles)[:42]
+    ctx_for_emoji = f"{title} {description} {ig_caption} {visual_context}"
+    smart_tags, clean_hashes = build_smart_seo_tags(
+        parsed.get("ai_tags") or parsed.get("tags") or [],
+        context_text=ctx_for_emoji,
+        narration_lang=narration_lang,
+    )
+    clean_title = _diversify_title_emoji(humanize_text(title), ctx_for_emoji, recent_titles)[:60]
+    clean_hook = _diversify_title_emoji(humanize_text(hook_text), ctx_for_emoji, recent_titles)[:36]
+    clean_desc = humanize_text(description) or clean_title
+    if "#shorts" not in clean_desc.lower():
+        clean_desc = f"{clean_desc.rstrip()}\n{' '.join(clean_hashes)}"
     return {
         "ai_title": clean_title,
-        "ai_description": _append_attribution(humanize_text(description) or clean_title, clean_user),
-        "ai_tags": tags or fallback["ai_tags"],
+        "ai_description": _append_attribution(clean_desc, clean_user),
+        "ai_tags": smart_tags,
         "ai_hook_text": clean_hook,
     }
 
@@ -506,6 +638,7 @@ async def generate_metadata(
     video_path: Optional[str] = None,
     learning_context: str = "",
     narration_language: Optional[str] = None,
+    visual_context: str = "",
 ) -> dict[str, str]:
     """Generate high-CTR YouTube Shorts title, description, 15-20 SEO tags, and banner hook
     using Groq (Free), OpenRouter (Free), xAI Grok, Ollama, or Gemini with anti-cliche retry.
@@ -551,6 +684,7 @@ async def generate_metadata(
             recent_titles=recent_titles,
             rejected_feedback=rejected_feedback,
             narration_language=narration_lang,
+            visual_context=visual_context,
         )
 
     def _reject_reason(res: dict[str, str]) -> str:
@@ -628,7 +762,9 @@ async def generate_metadata(
                         frames_b64=use_frames,
                         extra_headers=headers_val,
                     )
-                    res = _format_ai_result(parsed, ig_caption, ig_username, clean_user, recent_titles)
+                    res = _format_ai_result(
+                        parsed, ig_caption, ig_username, clean_user, recent_titles, narration_lang, visual_context
+                    )
                     best_partial = res
                     reason = _reject_reason(res)
                     if not reason:
@@ -643,7 +779,10 @@ async def generate_metadata(
 
             if prov == "gemini" and get_gemini_keys(api_key):
                 def _call_gemini_with_key(active_key: str) -> dict[str, str]:
-                    client = genai.Client(api_key=active_key.strip())
+                    client = genai.Client(
+                        api_key=active_key.strip(),
+                        http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
+                    )
                     last_exc: Optional[Exception] = None
 
                     media_part: Any = None
@@ -681,7 +820,9 @@ async def generate_metadata(
                                         ),
                                     )
                                     parsed_g = _parse_gemini_json(response.text or "")
-                                    attempt_res = _format_ai_result(parsed_g, ig_caption, ig_username, clean_user, recent_titles)
+                                    attempt_res = _format_ai_result(
+                                        parsed_g, ig_caption, ig_username, clean_user, recent_titles, narration_lang, visual_context
+                                    )
                                     break
                                 except Exception as exc:
                                     last_exc = exc
@@ -695,7 +836,7 @@ async def generate_metadata(
                                         for b in kf_b64
                                     ]
                                     kf_contents.append(cur_prompt)
-                                    for model_name in ("gemini-3-flash-preview", "gemini-flash-latest"):
+                                    for model_name in ("gemini-3.6-flash", "gemini-3.5-flash"):
                                         try:
                                             response = client.models.generate_content(
                                                 model=model_name,
@@ -705,7 +846,9 @@ async def generate_metadata(
                                                 ),
                                             )
                                             parsed_g = _parse_gemini_json(response.text or "")
-                                            attempt_res = _format_ai_result(parsed_g, ig_caption, ig_username, clean_user, recent_titles)
+                                            attempt_res = _format_ai_result(
+                                                parsed_g, ig_caption, ig_username, clean_user, recent_titles, narration_lang, visual_context
+                                            )
                                             break
                                         except Exception as exc:
                                             last_exc = exc
@@ -744,8 +887,7 @@ async def generate_metadata(
             continue
 
     if best_partial is not None:
-        # Preserve rich AI description & tags if all attempts still tripped generic title check, replacing weak title
-        fallback_unique = _fallback_metadata(ig_caption, ig_username, recent_keys)
+        fallback_unique = _fallback_metadata(ig_caption, ig_username, recent_keys, visual_context=visual_context)
         if not _reject_reason(best_partial):
             return best_partial
         if not _is_weak_or_duplicate_title(best_partial.get("ai_hook_text", ""), recent_keys)[0]:
@@ -755,4 +897,4 @@ async def generate_metadata(
         return best_partial
 
     logger.warning("All AI metadata providers failed or unconfigured; using smart fallback metadata.")
-    return _fallback_metadata(ig_caption, ig_username, recent_keys)
+    return _fallback_metadata(ig_caption, ig_username, recent_keys, visual_context=visual_context)

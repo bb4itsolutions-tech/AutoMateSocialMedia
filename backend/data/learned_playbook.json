@@ -1,17 +1,18 @@
 {
   "winning_patterns": [
-    "Open the first 2 seconds with an immediate, satisfying physical action or high-contrast visual reveal rather than static talking heads or slow introductions",
-    "Utilize rapid, rhythmic micro-cuts synchronized perfectly with crisp ASMR soundscapes to drive sensory retention and eliminate dead air",
-    "Anchor the narrative around a hyper-relatable personal micro-story or lifestyle aesthetic that triggers instant curiosity and emotional investment"
+    "Open with a high-contrast micro-action or expression payoff like a confident walk, wink, or grooming detail within the first two seconds",
+    "Pair warm golden cinematic lighting with rapid punch-in zooms and doodle accents to maintain high visual stimulation",
+    "Combine localized emotional storytelling with relatable personal moments to drive higher community engagement"
   ],
   "avoid_patterns": [
-    "Repetitive, formulaic smiling-and-fixing-hair title formats paired with predictable conversational hooks",
-    "Static AI-style warm-golden color grades with repetitive zoom-in and bloom effects that lack sensory or narrative progression"
+    "Drop static, slow-paced aesthetic lifestyle videos without an immediate motion hook or interactive element in the opening frames",
+    "Avoid zero-view family surprise vlogs that lack a dynamic hook or visual payoff within the initial seconds"
   ],
   "next_experiments": [
-    "Test an immersive routine video driven by crisp ASMR audio cuts, pairing the untried 'dither' effect with 'cyber_glow' captions for a modern aesthetic",
-    "Combine a fast-paced macro transformation sequence with the untried 'scatter_brain' transition effect and high-contrast 'viral_box' typography"
+    "Test the untried 'shake' and 'split_swap' effect combination with 'cyber_glow' captions for high-energy aesthetic reels",
+    "Incorporate the 'ali' caption style paired with an untried 'clone_slide' effect to build dynamic character reveals inspired by viral transition patterns",
+    "Integrate ASMR-style sensory audio cues with rapid macro close-ups using the untried 'dither' effect to mimic top-performing cozy content structures"
   ],
-  "updated_at": "2026-12-26T16:19:12.264525+00:00",
+  "updated_at": "2026-12-29T06:30:31.674771+00:00",
   "model": "gemini-3.5-flash-lite"
 }

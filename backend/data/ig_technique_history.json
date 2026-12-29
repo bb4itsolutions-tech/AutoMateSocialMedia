@@ -1,0 +1,261 @@
+[
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "chartreuse_cobalt",
+    "job_id": "sched_019cb7ef-45c",
+    "title_badge": "RED ELEGANCE",
+    "at": "2026-12-17T06:08:36.180978+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "sky_editorial_coral",
+    "job_id": "sched_69f84186-212",
+    "title_badge": "DESI ELEGANCE",
+    "at": "2026-12-17T06:14:01.787845+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "lavender_indigo",
+    "job_id": "sched_537f3382-d87",
+    "title_badge": "DESI GLAM",
+    "at": "2026-12-18T05:11:50.160893+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "sage_terracotta",
+    "job_id": "sched_5ae2f8f3-2cf",
+    "title_badge": "ROYAL GLAM",
+    "at": "2026-12-18T05:14:56.132363+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "warm_cream_berry",
+    "job_id": "sched_7475285a-6bb",
+    "title_badge": "DESI GLAM",
+    "at": "2026-12-18T05:19:46.224993+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "chartreuse_cobalt",
+    "job_id": "sched_15c58faa-a47",
+    "title_badge": "SAREE VIBE",
+    "at": "2026-12-18T05:23:04.767397+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "sky_editorial_coral",
+    "job_id": "sched_10dae9de-a9e",
+    "title_badge": "DESI GLAM",
+    "at": "2026-12-18T05:24:45.915722+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "sage_terracotta",
+    "job_id": "sched_2a513c4d-f04",
+    "title_badge": "SHOPPING VIBE",
+    "at": "2026-12-20T15:20:46.128691+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "warm_cream_berry",
+    "job_id": "sched_b51aefc8-f35",
+    "title_badge": "NIGHT CHIC",
+    "at": "2026-12-20T15:22:59.262289+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "chartreuse_cobalt",
+    "job_id": "sched_de86af1b-1f1",
+    "title_badge": "LACK MOTIVATION",
+    "at": "2026-12-20T15:30:13.876371+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "lavender_indigo",
+    "job_id": "sched_91418df7-563",
+    "title_badge": "POWER SUIT",
+    "at": "2026-12-20T15:37:07.800980+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "blush_espresso",
+    "job_id": "sched_e41c381c-1da",
+    "title_badge": "DESI GLAM",
+    "at": "2026-12-20T15:41:55.630855+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "sage_terracotta",
+    "job_id": "sched_4a8e6a06-7bc",
+    "title_badge": "DESI ELEGANCE",
+    "at": "2026-12-21T05:42:15.504587+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "warm_cream_berry",
+    "job_id": "sched_3b1d61f9-945",
+    "title_badge": "DESI GLAM",
+    "at": "2026-12-21T05:46:17.363471+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "sky_editorial_coral",
+    "job_id": "sched_eb846c62-b6d",
+    "title_badge": "GOLDEN HOUR",
+    "at": "2026-12-21T05:51:10.946900+00:00"
+  },
+  {
+    "technique": "clean_cinematic",
+    "palette": "chartreuse_cobalt",
+    "job_id": "sched_2a6994dd-30b",
+    "title_badge": "",
+    "at": "2026-12-21T05:53:28.628161+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "sage_terracotta",
+    "job_id": "sched_558670f1-80f",
+    "title_badge": "VISIT RAJASTHAN",
+    "at": "2026-12-21T05:56:38.167917+00:00"
+  },
+  {
+    "technique": "clean_cinematic",
+    "palette": "chartreuse_cobalt",
+    "job_id": "sched_13d96db6-9d7",
+    "title_badge": "",
+    "at": "2026-12-22T02:34:41.800676+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "sky_editorial_coral",
+    "job_id": "sched_f835f4ad-dd6",
+    "title_badge": "FESTIVE VIBE",
+    "at": "2026-12-22T02:37:38.610416+00:00"
+  },
+  {
+    "technique": "clean_cinematic",
+    "palette": "chartreuse_cobalt",
+    "job_id": "sched_78dd25a4-160",
+    "title_badge": "",
+    "at": "2026-12-22T02:39:50.450511+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "sage_terracotta",
+    "job_id": "sched_90c6a02c-567",
+    "title_badge": "GOLDEN HOUR",
+    "at": "2026-12-22T02:43:45.518931+00:00"
+  },
+  {
+    "technique": "clean_cinematic",
+    "palette": "chartreuse_cobalt",
+    "job_id": "sched_1b2744cc-767",
+    "title_badge": "",
+    "at": "2026-12-22T02:47:33.053338+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "sky_editorial_coral",
+    "job_id": "sched_2a7e9f53-e76",
+    "title_badge": "SAREE VIBE",
+    "at": "2026-12-23T09:58:23.002644+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "warm_cream_berry",
+    "job_id": "sched_2a7e9f53-e76",
+    "title_badge": "SAREE VIBE",
+    "at": "2026-12-23T10:14:41.537476+00:00"
+  },
+  {
+    "technique": "clean_cinematic",
+    "palette": "chartreuse_cobalt",
+    "job_id": "sched_28ff96b4-94d",
+    "title_badge": "",
+    "at": "2026-12-23T10:59:15.325634+00:00"
+  },
+  {
+    "technique": "depth_lyrics_tunnel",
+    "palette": "lavender_indigo",
+    "job_id": "sched_0267d583-4c7",
+    "title_badge": "",
+    "at": "2026-12-23T11:05:11.612081+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "sky_editorial_coral",
+    "job_id": "sched_7836c673-eb1",
+    "title_badge": "OUTFIT CHECK",
+    "at": "2026-12-23T12:36:22.376907+00:00"
+  },
+  {
+    "technique": "scrapbook_freeze",
+    "palette": "warm_cream_berry",
+    "job_id": "sched_6081ee60-402",
+    "title_badge": "BOHO STYLE",
+    "at": "2026-12-23T13:17:28.784776+00:00"
+  },
+  {
+    "technique": "clean_cinematic",
+    "palette": "chartreuse_cobalt",
+    "job_id": "sched_9e53c863-700",
+    "title_badge": "",
+    "at": "2026-12-24T05:41:10.812868+00:00"
+  },
+  {
+    "technique": "clean_cinematic",
+    "palette": "sage_terracotta",
+    "job_id": "sched_90fae122-b45",
+    "title_badge": "",
+    "at": "2026-12-24T05:42:56.786462+00:00"
+  },
+  {
+    "technique": "portrait_film",
+    "palette": null,
+    "job_id": "sched_7cbdbbeb-791",
+    "title_badge": "",
+    "at": "2026-12-24T06:42:01.115668+00:00"
+  },
+  {
+    "technique": "orbit_3d",
+    "palette": null,
+    "job_id": "sched_5622afdf-af1",
+    "title_badge": "",
+    "at": "2026-12-24T06:43:55.010816+00:00"
+  },
+  {
+    "technique": "orbit_3d",
+    "palette": null,
+    "job_id": "sched_b680ace0-53e",
+    "title_badge": "",
+    "at": "2026-12-24T06:45:40.380372+00:00"
+  },
+  {
+    "technique": "clean_cinematic",
+    "palette": null,
+    "job_id": "sched_97b07b47-18d",
+    "title_badge": "",
+    "at": "2026-12-24T06:46:53.451862+00:00"
+  },
+  {
+    "technique": "clean_cinematic",
+    "palette": null,
+    "job_id": "sched_fa62e23a-e24",
+    "title_badge": "",
+    "at": "2026-12-24T06:49:02.335994+00:00"
+  },
+  {
+    "technique": "clean_cinematic",
+    "palette": null,
+    "job_id": "sched_97b07b47-18d",
+    "title_badge": "",
+    "at": "2026-12-27T05:35:33.806123+00:00"
+  },
+  {
+    "technique": "portrait_film",
+    "palette": null,
+    "job_id": "sched_49739e36-966",
+    "title_badge": "",
+    "at": "2026-12-27T05:37:06.988092+00:00"
+  }
+]

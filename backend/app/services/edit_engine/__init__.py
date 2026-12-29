@@ -1,12 +1,12 @@
-"""Gemini-free video-driven editing engine (faces + matte + auto director + perspective renderer)."""
+"""Gemini-free video-driven editing engine (faces + matte + auto director + Lab bridge + 33 classic moves + kinetic typography)."""
 
 from __future__ import annotations
 
 from typing import Any, Optional
 
-from . import learn, plugins
-from .auto import direct
-from .engine import render_plan
+from . import lab_bridge, learn, moves, plugins
+from .auto import ARCHETYPE_TITLES, analyze_clip, direct, direct_from_analysis, direct_three_cuts
+from .engine import Mattes, render_plan
 
 
 def run_edit_engine(
@@ -21,9 +21,18 @@ def run_edit_engine(
     render_hook_banner: bool = False,
     subscribe_cta: bool = False,
     subscribe_text: str = "Subscribe for more",
+    avoid_top_banner: bool = False,
+    archetype_override: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Analyze `src` locally (no Gemini), build a shot-by-shot plan, and render to `out`."""
-    plan = direct(src, title=title, use_speech=use_speech, remember=remember)
+    """Analyze `src` locally (no Gemini), apply matching Lab learnings, build a shot-by-shot plan, and render to `out`."""
+    plan = direct(
+        src,
+        title=title,
+        use_speech=use_speech,
+        remember=remember,
+        avoid_top_banner=avoid_top_banner or bool(render_hook_banner and hook_text),
+        archetype_override=archetype_override,
+    )
     render_plan(
         src,
         plan,
@@ -41,4 +50,17 @@ def run_edit_engine(
     }
 
 
-__all__ = ["direct", "learn", "plugins", "render_plan", "run_edit_engine"]
+__all__ = [
+    "ARCHETYPE_TITLES",
+    "Mattes",
+    "analyze_clip",
+    "direct",
+    "direct_from_analysis",
+    "direct_three_cuts",
+    "lab_bridge",
+    "learn",
+    "moves",
+    "plugins",
+    "render_plan",
+    "run_edit_engine",
+]

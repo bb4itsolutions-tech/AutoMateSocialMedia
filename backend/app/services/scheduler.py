@@ -42,8 +42,10 @@ from app.services.local_library import (
     find_manual_uploaded_job,
     get_library_item,
     list_library_items,
+    locked_previews_dir,
     mark_library_item_uploaded,
     set_library_safety_status,
+    set_library_selected_edit,
 )
 from app.services.safety_filter import review_video_safety
 from app.services.narrator import generate_narrator_script, render_narrated_video
@@ -331,10 +333,15 @@ def list_scheduled_items() -> list[dict[str, Any]]:
             recalculate_pending_schedule_slots()
     queue = _load_queue()
     for q in queue:
-        if not q.get("ig_caption") and q.get("library_item_id"):
+        if q.get("library_item_id"):
             lib = get_library_item(q["library_item_id"])
-            if lib and lib.get("ig_caption"):
-                q["ig_caption"] = lib["ig_caption"]
+            if lib:
+                if not q.get("ig_caption") and lib.get("ig_caption"):
+                    q["ig_caption"] = lib["ig_caption"]
+                if lib.get("selected_edit"):
+                    q["selected_edit"] = lib["selected_edit"]
+                else:
+                    q.pop("selected_edit", None)
     return queue
 
 
@@ -1093,6 +1100,8 @@ def create_schedule_batch(
             "title": None,
             "error": None,
         }
+        if lib_item.get("selected_edit"):
+            entry["selected_edit"] = lib_item["selected_edit"]
         queue.append(entry)
         already_queued_ids.add(item_id)
         added.append(entry)
@@ -1159,8 +1168,27 @@ def sync_autopilot_library() -> int:
     return len(added)
 
 
-def _derive_ig_hook_text(item: dict[str, Any], mood: str = "", activity: str = "") -> str:
-    """Derive a clean English top-banner hook without extra API calls."""
+_WEAK_PASSIVE_HOOKS = {
+    "golden hour glow",
+    "golden hour walk",
+    "quiet aesthetic vibe",
+    "pure aesthetic vibe",
+    "after hours mood",
+    "pure energy & vibe",
+    "effortless grace",
+    "watch till the end",
+    "main character energy",
+    "cozy aesthetic mood",
+}
+
+
+def _derive_ig_hook_text(
+    item: dict[str, Any],
+    mood: str = "",
+    activity: str = "",
+    visual_signals: Optional[dict[str, Any]] = None,
+) -> str:
+    """Derive a specific, open-loop curiosity top-banner hook grounded in the video's measured actions."""
     raw_hook = (
         str(item.get("ai_hook_text") or "").strip()
         or str(item.get("ai_title") or "").strip()
@@ -1169,25 +1197,65 @@ def _derive_ig_hook_text(item: dict[str, Any], mood: str = "", activity: str = "
     clean_hook = re.sub(r"#\S+|@\S+", "", raw_hook).strip(" |-–—:.,")
     if re.match(r"^(?:video|reel|post|instagram\s+reel)\s+by\b", clean_hook, re.IGNORECASE):
         clean_hook = ""
-    if clean_hook and not re.search(r"[\u0900-\u0D7F]", clean_hook):
-        return clean_hook[:36].strip()
-    by_act = {
-        "walk": "Golden hour walk",
-        "turn": "That effortless turn",
-        "dance": "Pure rhythm & vibe",
-        "smile": "That smile hits different",
-        "seated": "Cozy aesthetic mood",
-        "sit_or_stand": "Main character energy",
-    }
-    if activity in by_act:
-        return by_act[activity]
-    by_mood = {
-        "warm": "Golden hour glow",
-        "cool": "Quiet aesthetic vibe",
-        "dark": "After hours mood",
-        "fast": "Pure energy & vibe",
-    }
-    return by_mood.get(mood, f"{mood.capitalize()} aesthetic" if mood else "Pure aesthetic vibe")[:36]
+    norm_low = re.sub(r"[^\w\s]", "", clean_hook).strip().lower()
+    if clean_hook and norm_low not in _WEAK_PASSIVE_HOOKS and len(norm_low) >= 6 and not re.search(r"[\u0900-\u0D7F]", clean_hook):
+        return clean_hook[:34].strip()
+
+    sig = dict(visual_signals or {})
+    if not sig and item.get("video_path"):
+        vp = Path(str(item["video_path"]))
+        if vp.is_file() and vp.stat().st_size > 2048:
+            try:
+                from app.services.edit_engine.auto import analyze_clip
+
+                sig = dict(analyze_clip(str(vp)).get("visual_signals") or {})
+            except Exception:
+                sig = {}
+
+    eff_act = str(sig.get("primary_action") or activity or "").lower()
+    eff_mood = str(sig.get("mood") or mood or "warm").lower()
+    outfit_col = str(sig.get("outfit_color") or "").strip()
+    smile_at = sig.get("smile_at")
+    turn_at = sig.get("turn_at")
+    shots = int(sig.get("shots") or 1)
+
+    options: list[str] = []
+    if isinstance(smile_at, (int, float)) and float(smile_at) >= 2.2:
+        sec_i = int(round(float(smile_at)))
+        options.append(f"Wait for that smile at 0:{sec_i:02d} ✨")
+        options.append("Watch her expression change 👀")
+        options.append("That sudden smile said it all 🌸")
+    if outfit_col and outfit_col not in {"neutral", "classic"}:
+        col_t = outfit_col.title()
+        if "turn" in eff_act:
+            options.append(f"Wait for the turn in {col_t} ✨")
+        options.append(f"That {col_t} look hit different 🦋")
+    if shots >= 3:
+        options.append("Don't blink on the 2nd cut 👀")
+        options.append("Which cut won — 1, 2 or 3? ✨")
+        options.append("Wait for the beat transition 🎶")
+    if "dance" in eff_act or eff_mood == "fast":
+        options.append("Every move locked to the beat 🎶")
+        options.append("Wait for the rhythm switch ✨")
+    elif "turn" in eff_act or (isinstance(turn_at, (int, float)) and float(turn_at) >= 1.5):
+        options.append("Wait for that effortless turn ✨")
+        options.append("Watch how smooth this turn is 🦋")
+    elif "walk" in eff_act:
+        options.append("Wait until she looks back 👀")
+        options.append("This slow-mo walk hit different ✨")
+
+    if not options:
+        by_mood_pool = {
+            "warm": ["Wait for the best frame here ✨", "Watch how the light catches this 🌸", "Did you catch that subtle smile? 👀"],
+            "cool": ["Wait for the calmest moment 🦋", "This quiet frame hit different ✨"],
+            "dark": ["Wait for the after-hours glow ✨", "Watch the shadow transition 👀"],
+            "fast": ["Don't blink on the beat drop 🎶", "Wait for the fastest cut ✨"],
+        }
+        options = by_mood_pool.get(eff_mood, ["Wait for the best moment ✨", "Watch until the final frame 👀"])
+
+    seed_key = str(item.get("id") or item.get("filename") or "reel")
+    pick_i = sum(ord(c) for c in seed_key) % len(options)
+    return options[pick_i][:34]
 
 
 async def _prepare_edited_assets(
@@ -1197,7 +1265,10 @@ async def _prepare_edited_assets(
     work_dir: Path,
     is_preview: bool = False,
 ) -> tuple[str, Optional[str], dict[str, Any]]:
-    """Run IG-only AI Director FX (with video-adaptive IG signature techniques) + Thumbnail into a temp workspace."""
+    """Run IG-only AI Director FX (with video-adaptive IG signature techniques & locked user edits) + Thumbnail."""
+    fresh_item = get_library_item(str(item.get("id") or "")) if item.get("id") else None
+    if fresh_item:
+        item = {**item, "selected_edit": fresh_item.get("selected_edit")}
     src_video = str(item["video_path"])
     work_dir.mkdir(parents=True, exist_ok=True)
     edited_video = str(work_dir / f"edited_{item['id']}.mp4")
@@ -1208,54 +1279,223 @@ async def _prepare_edited_assets(
     cap_mode: CaptionMode = cfg.get("caption_mode", "romanized")
     cap_style: CaptionStyle = cfg.get("caption_style", "auto")
     ig_edit_style = str(cfg.get("ig_edit_style") or "edit_engine")
-    if (ig_edit_style in {"edit_engine", "auto_director"} and item.get("source") in {"youtube", "local_folder", "local_upload"}
+    if (ig_edit_style in {"edit_engine", "smart_engine", "kinetic_text", "auto_director"} and item.get("source") in {"youtube", "local_folder", "local_upload"}
             and not (is_preview and cfg.get("explicit_preview_style"))):
         ig_edit_style = "auto"
 
-    if ig_edit_style == "edit_engine" and cfg.get("enable_ai_fx", True):
-        from app.services.edit_engine import run_edit_engine
+    # Honor user-selected edit from Library ("3 edits" or "Preview") unless explicitly previewing a different style
+    sel = item.get("selected_edit")
+    if (
+        isinstance(sel, dict)
+        and sel.get("style")
+        and not cfg.get("_ignore_selected_edit")
+        and not (is_preview and cfg.get("explicit_preview_style"))
+    ):
+        from app.services.edit_engine import ARCHETYPE_TITLES
+        from app.services.ig_techniques.creative_cuts import CUTS, creative_plan
+        from app.services.ig_techniques.motion_plan import analyze_motion
+        from app.services.fx_renderer import _render_fx_sync
 
-        hook_txt = _derive_ig_hook_text(item)
-        ee_res = await asyncio.to_thread(
-            run_edit_engine,
-            src_video,
-            edited_video,
-            use_speech=bool(cfg.get("enable_captions", False)),
-            remember=not is_preview,
-            mirror_horizontal=bool(cfg.get("ig_mirror_flip", False)),
-            hook_text=hook_txt,
-            render_hook_banner=bool(hook_txt),
-            subscribe_cta=bool(cfg.get("subscribe_cta", True)),
-            subscribe_text=str(cfg.get("subscribe_text") or "Subscribe for more")[:36],
+        sel_style = str(sel["style"])
+        sel_title = str(sel.get("cut_title") or sel_style.replace("_", " ").title())
+        sel_summary = str(sel.get("cut_summary") or sel.get("reason") or "")
+        locked_mp4 = Path(str(sel.get("locked_video_path") or ""))
+        src_stat = Path(src_video).stat()
+        want_mirror = bool(cfg.get("ig_mirror_flip", False))
+        want_cta = bool(cfg.get("subscribe_cta", True))
+        want_cta_txt = str(cfg.get("subscribe_text") or "Subscribe for more")[:36]
+        hook_txt = str(sel.get("hook_text") or _derive_ig_hook_text(item))
+
+        can_reuse_locked = (
+            locked_mp4.is_file()
+            and locked_mp4.stat().st_size > 0
+            and sel.get("source_mtime_ns") == src_stat.st_mtime_ns
+            and sel.get("source_size") == src_stat.st_size
+            and bool(sel.get("mirror_horizontal", False)) == want_mirror
+            and (is_preview or bool(sel.get("subscribe_cta", True)) == want_cta)
         )
+        if can_reuse_locked:
+            shutil.copy2(str(locked_mp4), edited_video)
+        else:
+            if sel_style in {*ARCHETYPE_TITLES.keys(), "edit_engine", "smart_engine", "kinetic_text"}:
+                from app.services.edit_engine_runner import render_with_engine
+
+                is_kin = sel_style == "kinetic_text"
+                await render_with_engine(
+                    src_video,
+                    edited_video,
+                    style="kinetic_text" if is_kin else "edit_engine",
+                    use_speech=None if cfg.get("enable_captions", False) else False,
+                    remember=not is_preview,
+                    mirror_horizontal=want_mirror,
+                    hook_text="" if is_kin else hook_txt,
+                    render_hook_banner=bool(hook_txt) and not is_kin,
+                    subscribe_cta=want_cta,
+                    subscribe_text=want_cta_txt,
+                    archetype_override=sel_style if sel_style in ARCHETYPE_TITLES else None,
+                )
+            elif sel_style in CUTS:
+                analysis_c = await asyncio.to_thread(analyze_motion, src_video)
+                plan_c = creative_plan(analysis_c, sel_style)
+                plan_c["mirror_horizontal"] = want_mirror
+                plan_c["subscribe_cta"] = want_cta
+                plan_c["subscribe_text"] = want_cta_txt
+                plan_c["hook_text"] = hook_txt
+                plan_c["render_hook_banner"] = bool(hook_txt)
+                await asyncio.to_thread(_render_fx_sync, src_video, edited_video, plan_c)
+            else:
+                sub_cfg = {**cfg, "ig_edit_style": sel_style, "_ignore_selected_edit": True}
+                sub_vid, sub_thumb, sub_meta = await _prepare_edited_assets(
+                    item, sub_cfg, learning_ctx, work_dir, is_preview=is_preview
+                )
+                return sub_vid, sub_thumb, {**sub_meta, "selected_for_schedule": True, "cut_title": sel_title}
+
+            # Refresh the locked cache with the up-to-date render
+            if Path(edited_video).is_file() and Path(edited_video).stat().st_size > 0:
+                try:
+                    dest_locked = locked_previews_dir() / f"locked_{item['id']}.mp4"
+                    shutil.copy2(edited_video, str(dest_locked))
+                except Exception:
+                    pass
+
         if not Path(edited_video).is_file() or not Path(edited_video).stat().st_size:
-            raise RuntimeError("No edited video was produced. Upload stopped.")
-        report = ee_res.get("report") or {}
-        plan = ee_res.get("plan") or {}
-        picked = report.get("picked") or []
-        reason = f"{str(report.get('mood', 'warm')).capitalize()} · {report.get('shots', 1)} shots · " + (", ".join(picked[:4]) if picked else "clean flow")
+            raise RuntimeError("Selected edit could not be prepared. Upload stopped.")
+
         if not is_preview:
-            fx_names = sorted({e.get("type") for e in (plan.get("events") or []) if e.get("type")})
             record_job_edit_recipe(
                 job_id=f"sched_{item['id']}",
                 vibe="cinematic",
-                color_grade=str(report.get("mood", "warm")),
-                effects=fx_names or ["edit_engine"],
+                color_grade="source_original",
+                effects=[f"selected:{sel_style}"],
                 caption_style=str(cfg.get("caption_style") or "auto"),
                 caption_mode=cap_mode,
                 hook_text=hook_txt,
             )
-        edit_meta = {
-            "technique": "edit_engine",
+
+        locked_meta = {
+            "technique": sel_style,
+            "applied_style": sel_style,
+            "cut_title": sel_title,
+            "cut_summary": sel_summary,
+            "lab_applied": sel.get("lab_applied"),
+            "selected_for_schedule": True,
             "palette": None,
             "badge_text": "",
             "adds_duration_sec": 0.0,
-            "beat_times": [],
-            "scenes": [],
+            "beat_times": sel.get("beat_times") or [],
+            "scenes": sel.get("scenes") or [],
+            "reason": f"Selected for Schedule: {sel_title}" + (f" · {sel_summary}" if sel_summary else ""),
+        }
+        if is_preview:
+            return edited_video, None, locked_meta
+
+        final_thumb = item.get("thumbnail_path")
+        try:
+            await generate_ai_thumbnail(
+                video_path=src_video,
+                output_path=thumb_out,
+                hook_text=hook_txt or "WATCH THIS",
+                timestamp_sec=min(1.5, duration / 2),
+            )
+            if Path(thumb_out).is_file():
+                final_thumb = thumb_out
+        except Exception as exc:
+            logger.warning("Auto-scheduler thumbnail skipped for %s: %s", item.get("id"), exc)
+        return edited_video, final_thumb, locked_meta
+
+    from app.services.edit_engine import ARCHETYPE_TITLES as _EE_ARCHETYPES
+    if ig_edit_style in {"edit_engine", "smart_engine", "kinetic_text", *_EE_ARCHETYPES.keys()} and cfg.get("enable_ai_fx", True):
+        from app.services.edit_engine_runner import render_with_engine
+
+        hook_txt = _derive_ig_hook_text(item)
+        is_kinetic = ig_edit_style == "kinetic_text"
+        speech_pref = None if cfg.get("enable_captions", False) else False
+        ee_res = await render_with_engine(
+            src_video,
+            edited_video,
+            style=ig_edit_style,
+            use_speech=speech_pref,
+            remember=not is_preview,
+            mirror_horizontal=bool(cfg.get("ig_mirror_flip", False)),
+            hook_text="" if is_kinetic else hook_txt,
+            render_hook_banner=bool(hook_txt) and not is_kinetic,
+            subscribe_cta=bool(cfg.get("subscribe_cta", True)),
+            subscribe_text=str(cfg.get("subscribe_text") or "Subscribe for more")[:36],
+            archetype_override=ig_edit_style if ig_edit_style in _EE_ARCHETYPES else None,
+        )
+        if not Path(edited_video).is_file() or not Path(edited_video).stat().st_size:
+            raise RuntimeError("No edited video was produced. Upload stopped.")
+        applied_engine_style = str(ee_res.get("applied_style") or ig_edit_style)
+        report = ee_res.get("report") or {}
+        plan = ee_res.get("plan") or {}
+        picked = report.get("picked") or []
+        cut_title = str(report.get("cut_title") or str(report.get("archetype") or "").replace("_", " ").title())
+        cut_summary = str(report.get("cut_summary") or "")
+        lab_applied = str(report.get("lab_applied") or "")
+        prefix = f"{lab_applied} · " if lab_applied else ""
+        arch_part = f"{cut_title} · " if cut_title else ""
+        reason = f"{prefix}{arch_part}{str(report.get('mood', 'warm')).capitalize()} · {report.get('shots', 1)} shots · " + (cut_summary or (", ".join(picked[:4]) if picked else "clean flow"))
+        if is_kinetic and applied_engine_style != "kinetic_text":
+            reason = "Music-only fallback -> " + reason
+        if not is_preview:
+            fx_names = sorted({e.get("type") for e in (plan.get("events") or []) if e.get("type")})
+            if lab_applied:
+                fx_names.append(f"lab:{lab_applied}")
+            record_job_edit_recipe(
+                job_id=f"sched_{item['id']}",
+                vibe="cinematic",
+                color_grade=str(report.get("mood", "warm")),
+                effects=fx_names or [applied_engine_style],
+                caption_style=str(cfg.get("caption_style") or "auto"),
+                caption_mode=cap_mode,
+                hook_text=hook_txt,
+            )
+        preview_scenes: list[dict[str, Any]] = []
+        skip_cue_types = {"push", "pull", "punch", "caption"}
+        for ev_item in sorted(
+            (plan.get("events") or []),
+            key=lambda x: float(x.get("start", x.get("at", 0.0))),
+        ):
+            ev_type = str(ev_item.get("type") or "")
+            if not ev_type or ev_type in skip_cue_types:
+                continue
+            if ev_type == "transition":
+                at_t = float(ev_item.get("at", 0.0))
+                st_name = str(ev_item.get("style") or "cut").replace("_", " ").title()
+                preview_scenes.append({
+                    "start": round(max(0.0, at_t - 0.2), 2),
+                    "end": round(at_t + 0.2, 2),
+                    "accent_at": round(at_t, 2),
+                    "effect": "transition",
+                    "name": f"{st_name} Cut",
+                    "cue": "transition",
+                })
+            else:
+                s_t = float(ev_item.get("start", 0.0))
+                e_t = float(ev_item.get("end", s_t + 1.2))
+                disp = str(ev_item.get("id") if ev_type == "plugin" else ev_type).replace("_", " ").title()
+                preview_scenes.append({
+                    "start": round(s_t, 2),
+                    "end": round(e_t, 2),
+                    "accent_at": round(min(e_t, s_t + 0.35), 2),
+                    "effect": ev_type,
+                    "name": disp,
+                    "cue": ev_type,
+                })
+        edit_meta = {
+            "technique": applied_engine_style,
+            "cut_title": cut_title,
+            "cut_summary": cut_summary,
+            "lab_applied": lab_applied or None,
+            "palette": None,
+            "badge_text": "",
+            "adds_duration_sec": 0.0,
+            "beat_times": [round(float(b), 2) for b in (plan.get("beats") or [])[:24]],
+            "scenes": preview_scenes,
             "reason": reason,
         }
         if is_preview:
-            edit_meta["applied_style"] = "edit_engine"
+            edit_meta["applied_style"] = applied_engine_style
             return edited_video, None, edit_meta
         final_thumb = item.get("thumbnail_path")
         try:
@@ -1271,9 +1511,26 @@ async def _prepare_edited_assets(
             logger.warning("Auto-scheduler thumbnail skipped for %s: %s", item.get("id"), exc)
         return edited_video, final_thumb, edit_meta
 
-    # IG uses its own video-driven English AI Director settings (isolated from YouTube 2D Telugu learnings)
+    # Connect promoted AI Lab Studio rules (`boost_effects`, `drop_effects`, `preferred_vibe`) when active
     lab_enabled_effects: Optional[list[str]] = None
     effective_learning_ctx = ""
+    try:
+        from app.services.lab_studio import get_active_autopilot_lab_rules
+        from app.services.learning_memory import _ALL_FX
+
+        lab_rules = get_active_autopilot_lab_rules()
+        if lab_rules:
+            drops = set(lab_rules.get("drop_effects") or [])
+            boosts = [str(x) for x in (lab_rules.get("boost_effects") or []) if x]
+            if drops:
+                lab_enabled_effects = [fx for fx in _ALL_FX if fx not in drops]
+            pref_vibe = str(lab_rules.get("preferred_vibe") or "auto")
+            if pref_vibe != "auto" and vibe == "auto":
+                vibe = pref_vibe  # type: ignore[assignment]
+            if boosts:
+                effective_learning_ctx = "Promoted Lab Studio priority effects: " + ", ".join(boosts)
+    except Exception:
+        pass
 
     edl: dict[str, Any] = {
         "vibe": "minimal",
@@ -1419,14 +1676,16 @@ async def preview_edit_library_item(
     item: dict[str, Any], style: Optional[str] = None, refrain: str = ""
 ) -> dict[str, Any]:
     """An explicit preview style is local to this render, never a scheduler update."""
+    from app.services.edit_engine import ARCHETYPE_TITLES
+
     cfg = dict(get_scheduler_config())
     if style is not None:
-        if style not in MOTION_STYLES:
+        allowed_styles = set(MOTION_STYLES) | set(ARCHETYPE_TITLES.keys())
+        if style not in allowed_styles:
             raise ValueError("Unknown preview style")
         cfg.update(enable_ai_fx=True, ig_edit_style=style, motion_refrain=refrain, explicit_preview_style=True)
     preview_dir = Path(settings.VIDEOS_DIR).resolve().parent / "previews"
     preview_dir.mkdir(parents=True, exist_ok=True)
-    # Independent staging paths prevent one preview from serving another's partial render.
     import tempfile
 
     suffix = f"_{style}" if style else ""
@@ -1435,6 +1694,141 @@ async def preview_edit_library_item(
         video, _, meta = await _prepare_edited_assets(item, cfg, "", Path(folder), is_preview=True)
         Path(video).replace(target)
     return {"output_path": str(target), **meta}
+
+
+def lock_selected_library_edit(
+    item_id: str,
+    *,
+    source: str,
+    style: str,
+    cut_title: str = "",
+    cut_summary: str = "",
+) -> dict[str, Any]:
+    """Lock a user-selected `3 edits` cut or `Preview` so Scheduled & Studio uploads use that exact edit."""
+    from app.services.creative_previews import directory, smart_directory
+    from app.services.fx_renderer import verify_original_timeline
+
+    item = get_library_item(item_id)
+    if not item:
+        raise KeyError("Library video not found.")
+    clean_style = (style or "").strip()
+    if not clean_style or not re.fullmatch(r"[a-zA-Z0-9_-]{2,48}", clean_style):
+        raise ValueError("Invalid edit style identifier.")
+
+    previews_root = Path(settings.VIDEOS_DIR).resolve().parent / "previews"
+    cand_mp4: Optional[Path] = None
+    cut_meta: dict[str, Any] = {}
+
+    if source == "creative":
+        for root_dir in (smart_directory(item), directory(item)):
+            mp4_try = root_dir / f"{clean_style}.mp4"
+            if mp4_try.is_file() and mp4_try.stat().st_size > 0:
+                cand_mp4 = mp4_try
+                cuts_json = root_dir / "cuts.json"
+                if cuts_json.is_file():
+                    try:
+                        rows = json.loads(cuts_json.read_text(encoding="utf-8"))
+                        match = next((r for r in rows if r.get("applied_style") == clean_style), None)
+                        if isinstance(match, dict):
+                            cut_meta = match
+                    except Exception:
+                        pass
+                break
+    else:
+        candidates = [
+            c
+            for c in (
+                previews_root / f"preview_{item_id}_{clean_style}.mp4",
+                previews_root / f"preview_{item_id}.mp4",
+            )
+            if c.is_file() and c.stat().st_size > 0
+        ]
+        if candidates:
+            cand_mp4 = max(candidates, key=lambda p: p.stat().st_mtime_ns)
+
+    if cand_mp4 is None or not cand_mp4.is_file():
+        raise ValueError("Rendered preview file not found. Render the preview first, then select it.")
+
+    src_path = Path(str(item["video_path"]))
+    if item.get("source") != "youtube":
+        verify_original_timeline(str(src_path), str(cand_mp4))
+
+    locked_dir = locked_previews_dir()
+    locked_target = locked_dir / f"locked_{item_id}.mp4"
+    tmp_locked = locked_dir / f"_tmp_{uuid.uuid4().hex[:10]}.mp4"
+    shutil.copy2(str(cand_mp4), str(tmp_locked))
+    tmp_locked.replace(locked_target)
+
+    src_stat = src_path.stat()
+    cfg = get_scheduler_config()
+    resolved_title = (
+        cut_title.strip()
+        or str(cut_meta.get("cut_title") or "").strip()
+        or clean_style.replace("_", " ").title()
+    )
+    resolved_summary = (
+        cut_summary.strip()
+        or str(cut_meta.get("cut_summary") or "").strip()
+        or str(cut_meta.get("reason") or "").strip()
+    )
+    selected_payload = {
+        "source": source,
+        "style": clean_style,
+        "cut_title": resolved_title,
+        "cut_summary": resolved_summary,
+        "lab_applied": cut_meta.get("lab_applied"),
+        "reason": cut_meta.get("reason") or resolved_summary or resolved_title,
+        "scenes": cut_meta.get("scenes") or [],
+        "beat_times": cut_meta.get("beat_times") or [],
+        "hook_text": cut_meta.get("hook_text") or _derive_ig_hook_text(item),
+        "locked_video_path": str(locked_target),
+        "source_mtime_ns": src_stat.st_mtime_ns,
+        "source_size": src_stat.st_size,
+        "mirror_horizontal": bool(cfg.get("ig_mirror_flip", False)),
+        "subscribe_cta": bool(cfg.get("subscribe_cta", True)),
+        "subscribe_text": str(cfg.get("subscribe_text") or "Subscribe for more")[:36],
+        "selected_at": datetime.now(timezone.utc).isoformat(),
+    }
+    set_library_selected_edit(item_id, selected_payload)
+
+    # Ensure active unuploaded videos are queued in the schedule so the chosen edit will upload automatically
+    queue = _load_queue()
+    existing_q = next(
+        (
+            q for q in queue
+            if q.get("library_item_id") == item_id
+            and q.get("status") in {"scheduled", "editing", "uploading", "uploaded_scheduled"}
+        ),
+        None,
+    )
+    scheduled_slot: Optional[str] = existing_q.get("publish_at_local") if existing_q else None
+    if existing_q is None and not item.get("uploaded_to_youtube") and item.get("safety_status") != "blocked":
+        added = create_schedule_batch(
+            item_ids=[item_id],
+            per_day=None,
+            time_slots=cfg.get("time_slots"),
+            auto_ai_metadata=True,
+        )
+        if added:
+            scheduled_slot = added[0].get("publish_at_local")
+
+    return {
+        "item_id": item_id,
+        "selected_edit": selected_payload,
+        "queued": bool(scheduled_slot),
+        "scheduled_slot": scheduled_slot,
+    }
+
+
+def clear_selected_library_edit(item_id: str) -> dict[str, Any]:
+    """Clear a locked edit so the item returns to automatic Smart Director editing."""
+    item = get_library_item(item_id)
+    if not item:
+        raise KeyError("Library video not found.")
+    set_library_selected_edit(item_id, None)
+    locked_mp4 = locked_previews_dir() / f"locked_{item_id}.mp4"
+    locked_mp4.unlink(missing_ok=True)
+    return {"item_id": item_id, "selected_edit": None}
 
 
 async def process_due_scheduled_uploads(
@@ -1771,21 +2165,62 @@ async def process_due_scheduled_uploads(
                         f"{meta_caption}"
                     ).strip()
                 else:
-                    prep_res = await _prepare_edited_assets(item, cfg, learning_ctx, work_dir)
+                    # Unified Metadata-Before-Render Pipeline:
+                    # 1. Measure cached visual telemetry on clean source video
+                    # 2. Generate viral YouTube Title, 3-Tier SEO Tags & Hook Text FIRST
+                    # 3. Render video Hook Banner + AI Thumbnail with the exact winning hook!
+                    visual_ctx = ""
+                    try:
+                        vp_obj = Path(video_path)
+                        if vp_obj.is_file() and vp_obj.stat().st_size > 2048:
+                            from app.services.edit_engine.auto import analyze_clip, format_visual_telemetry
+
+                            clip_info = await asyncio.to_thread(analyze_clip, video_path)
+                            visual_ctx = format_visual_telemetry(clip_info.get("visual_signals") or {})
+                    except Exception:
+                        visual_ctx = ""
+
+                    _current_activity.update({
+                        "step_index": 3,
+                        "step_label": "Crafting Viral Hook, Title & 3-Tier SEO Tags...",
+                    })
+                    meta_kwargs: dict[str, Any] = {
+                        "ig_caption": meta_caption,
+                        "ig_username": item.get("ig_username") or "",
+                        "api_key": settings.GEMINI_API_KEY,
+                        "video_path": video_path,
+                        "learning_context": "",
+                        "narration_language": "english",
+                    }
+                    if visual_ctx:
+                        meta_kwargs["visual_context"] = visual_ctx
+                    meta = await generate_metadata(**meta_kwargs)
+
+                    _current_activity.update({
+                        "step_index": 4,
+                        "step_label": "Rendering Lossless Visual Edits & Hook Banner...",
+                    })
+                    enriched_item = {
+                        **item,
+                        "ai_hook_text": meta.get("ai_hook_text") or item.get("ai_hook_text"),
+                        "ai_title": meta.get("ai_title") or item.get("ai_title"),
+                    }
+                    prep_res = await _prepare_edited_assets(enriched_item, cfg, learning_ctx, work_dir)
                     edited_video, edited_thumb = prep_res[0], prep_res[1]
 
-                _current_activity.update({
-                    "step_index": 4,
-                    "step_label": "Generating Viral Title, Tags & Metadata...",
-                })
-                meta = await generate_metadata(
-                    ig_caption=meta_caption,
-                    ig_username=item.get("ig_username") or "",
-                    api_key=settings.GEMINI_API_KEY,
-                    video_path=edited_video,
-                    learning_context=learning_ctx if is_yt_source else "",
-                    narration_language=cfg.get("yt_language", "telugu") if is_yt_source else "english",
-                )
+                if is_yt_source:
+                    _current_activity.update({
+                        "step_index": 4,
+                        "step_label": "Generating Viral Title, Tags & Metadata...",
+                    })
+                    meta = await generate_metadata(
+                        ig_caption=meta_caption,
+                        ig_username=item.get("ig_username") or "",
+                        api_key=settings.GEMINI_API_KEY,
+                        video_path=edited_video,
+                        learning_context=learning_ctx,
+                        narration_language=cfg.get("yt_language", "telugu"),
+                    )
 
                 item["status"] = "uploading"
                 item["title"] = meta["ai_title"]

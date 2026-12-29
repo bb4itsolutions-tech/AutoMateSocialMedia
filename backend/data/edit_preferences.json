@@ -36,8 +36,8 @@
     "romanized": 6,
     "native": 2
   },
-  "last_daily_learning": "2026-12-26T16:19:12.277306+00:00",
-  "daily_learning_runs": 15,
+  "last_daily_learning": "2026-12-29T06:30:31.711046+00:00",
+  "daily_learning_runs": 17,
   "narration_language_counts": {
     "telugu": 20
   },
@@ -95,6 +95,16 @@
     },
     "theeverydaysara": {
       "approved": 21,
+      "rejected": 0,
+      "reasons": []
+    },
+    "https://www.instagram.com/prernayadavofficial/": {
+      "approved": 12,
+      "rejected": 0,
+      "reasons": []
+    },
+    "https://www.instagram.com/nisha_malhotra05?utm_source=ig_web_button_share_sheet&lqvp=zdnlzdc0mzixnw==": {
+      "approved": 1,
       "rejected": 0,
       "reasons": []
     }

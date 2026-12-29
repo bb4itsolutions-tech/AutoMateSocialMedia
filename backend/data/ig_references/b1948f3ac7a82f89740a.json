@@ -1,0 +1,101 @@
+{
+  "version": 2,
+  "id": "b1948f3ac7a82f89740a",
+  "name": "Reel DhSmf9whrrQ",
+  "duration": 12.9,
+  "learned_count": 1,
+  "visual_only": true,
+  "bpm": null,
+  "face_size": 0.149,
+  "active": true,
+  "events": [
+    {
+      "at": 2.0,
+      "effect": "curve",
+      "name": "Exposure + saturation",
+      "direction": 1,
+      "span": 0.2,
+      "keys": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0098,
+          0.0703
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.1014,
+          -0.0153
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.1178,
+          0.1056
+        ]
+      ],
+      "confidence": 0.82,
+      "offset": 12.9
+    },
+    {
+      "at": 2.767,
+      "effect": "pan",
+      "name": "Whip reveal",
+      "span": 0.367,
+      "confidence": 0.69,
+      "direction": 1,
+      "offset": 12.9
+    },
+    {
+      "at": 4.467,
+      "effect": "wide",
+      "name": "Wide reset",
+      "span": 0.24,
+      "confidence": 0.63,
+      "direction": 1,
+      "offset": 12.9
+    },
+    {
+      "at": 6.2,
+      "effect": "pan",
+      "name": "Whip reveal",
+      "span": 0.267,
+      "confidence": 0.69,
+      "direction": 1,
+      "offset": 12.9
+    },
+    {
+      "at": 7.3,
+      "effect": "pan",
+      "name": "Whip reveal",
+      "span": 0.367,
+      "confidence": 0.69,
+      "direction": 1,
+      "offset": 12.9
+    },
+    {
+      "at": 7.867,
+      "effect": "pan",
+      "name": "Whip reveal",
+      "span": 0.467,
+      "confidence": 0.69,
+      "direction": 1,
+      "offset": 12.9
+    }
+  ]
+}

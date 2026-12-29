@@ -37,13 +37,13 @@ class Runway:
             shot = crop(frame,w,h,1+.25*speed,(.5,.4),(.5+.12*speed,.4))
             return cv2.blur(shot, (max(1, round(w*.11*speed)),1)) if speed>.02 else shot
         if effect == "punch":
-            zoom = 1.65-.25*ease(min(1,u*3))
+            zoom = 1.14-.08*ease(min(1,u*3))
         elif effect in ("grow", "wipe", "mask"):
-            zoom = 1.45-.17*ease(u)
+            zoom = 1.10-.06*ease(u)
         elif effect in ("rise","slide","drop"):
-            zoom = (1.18 if i%2 else 1.04) + .055*ease(u)
+            zoom = (1.07 if i%2 else 1.02) + .03*ease(u)
         else:
-            zoom = 1+.04*ease(u)
+            zoom = 1+.025*ease(u)
         return crop(frame,w,h,zoom,focus,(.5, .31))
 
     def _incoming(self, j, focus, segmenter):

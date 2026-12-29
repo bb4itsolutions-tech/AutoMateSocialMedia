@@ -113,6 +113,8 @@ export function InstagramLab() {
   const [techPreview, setTechPreview] = React.useState<{ id: string; url: string } | null>(null);
   const [techNotice, setTechNotice] = React.useState("");
   const profile = profiles.find(p => p.id === key);
+  const activeRefCount = profiles.filter(p => p.active).length;
+  const approvedTechCount = techniques.filter(t => t.approved).length;
   const file = React.useRef<HTMLInputElement>(null);
   const techFile = React.useRef<HTMLInputElement>(null);
 
@@ -142,12 +144,19 @@ export function InstagramLab() {
         <div>
           <h2 className="flex items-center gap-2 text-lg font-semibold"><Film size={19} className="text-purple-300"/>Instagram Reference Lab</h2>
           <p className="mt-1 text-xs text-slate-400">Study camera moves, transitions and color changes while keeping each Reel’s own song and duration.</p>
+          <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-200">
+            <CheckCircle2 size={12} /> Active in Library, 3-Edits &amp; Schedule: {activeRefCount} Reference{activeRefCount === 1 ? "" : "s"} · {approvedTechCount} Approved Plugin{approvedTechCount === 1 ? "" : "s"}
+          </p>
         </div>
         <button className="secondary-button" disabled={!!busy} onClick={() => file.current?.click()}><Upload size={15}/>Import video</button>
         <input className="hidden" type="file" accept="video/*" ref={file} onChange={e => {
           const source = e.target.files?.[0]; e.target.value = "";
           if (source) void run("Measuring cuts, motion and song timing…", async () => {
-            update(await analyzeIGReference(source)); setPair(null);
+            let created = await analyzeIGReference(source);
+            if (autoApply && !created.active) {
+              created = await activateIGReference(created.id, true);
+            }
+            update(created); setPair(null);
           });
         }}/>
       </div>

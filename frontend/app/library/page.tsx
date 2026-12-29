@@ -446,7 +446,18 @@ export default function LibraryPage() {
           Preparing three edits with the original soundtrack. The first render can take several minutes.
         </div>
       )}
-      {preview && <PreviewPlayer preview={preview} onClose={() => setPreview(null)} />}
+      {preview && (
+        <PreviewPlayer
+          preview={preview}
+          onClose={() => setPreview(null)}
+          onSelectEdit={(sel) => {
+            setLibrary((prev) =>
+              prev.map((x) => (x.id === preview.item.id ? { ...x, selected_edit: sel } : x))
+            );
+            void load();
+          }}
+        />
+      )}
 
       {/* Local Library Media Vault — Proportional 4–5 Column Portrait Grid */}
       <section className="glass-card rounded-2xl p-4 space-y-3">
@@ -515,7 +526,7 @@ export default function LibraryPage() {
                   <div className="text-xs font-medium text-white truncate">
                     {item.title || item.filename || item.id}
                   </div>
-                  <div className="text-[10px] mt-0.5 flex items-center gap-1.5">
+                  <div className="text-[10px] mt-0.5 flex flex-wrap items-center gap-1.5">
                     <span className={isArchived ? "text-amber-300" : "text-emerald-300"}>
                       {isArchived ? "Uploaded" : "Active"}
                     </span>
@@ -523,6 +534,14 @@ export default function LibraryPage() {
                       <Link href="/schedule" className="text-rose-300 hover:underline">
                         · In Review
                       </Link>
+                    )}
+                    {!isArchived && item.selected_edit?.cut_title && (
+                      <span
+                        title={item.selected_edit.cut_summary || item.selected_edit.cut_title}
+                        className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[9px] font-semibold text-emerald-200 truncate max-w-full"
+                      >
+                        ✓ Scheduled: {item.selected_edit.cut_title}
+                      </span>
                     )}
                   </div>
                 </div>
@@ -551,8 +570,8 @@ export default function LibraryPage() {
                     <Eye className="h-3 w-3" /> {!renderingSet && previewBusy === item.id ? "Rendering..." : "Preview"}
                   </button>
                   {!isYt && (
-                    <button type="button" disabled={!!previewBusy} onClick={() => void compare(item, true)}
-                      title="Compare Silver Screen, Cover Story and Beat Print"
+                    <button type="button" disabled={!!previewBusy} onClick={() => void compare(item, true, item.selected_edit?.style)}
+                      title="Generate 3 distinct video-tailored & Lab-powered edits and pick one for Schedule"
                       className="rounded-md bg-cyan-300/15 px-2 py-1 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-300/25 disabled:opacity-60">
                       {renderingSet && previewBusy === item.id ? "Preparing..." : "3 edits"}
                     </button>

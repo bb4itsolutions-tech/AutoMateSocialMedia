@@ -24,8 +24,15 @@ try:
 except ImportError:
     import plugins  # type: ignore[no-redef]
 
-MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-_FALLBACK_MODELS = ("gemini-2.5-flash", "gemini-flash-latest", "gemini-3-flash-preview", "gemini-3.5-flash")
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
+_FALLBACK_MODELS = (
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+)
 HERE = plugins.HERE
 
 FIND = """Study the EDITING of this reference video: overlays, typography, motion, transitions, split screens, freezes, colour, masks.
@@ -41,6 +48,7 @@ CODE = """Write Python defining render(frame, u, ctx) that applies this techniqu
 frame: HxWx3 uint8 BGR. u: 0..1 progress. ctx: mask (HxWx1 float, 1 = person), face ([x0,y0,x1,y1] as fractions, or None),
 t and dur (seconds), past (earlier frames), beat (0..1), params (dict).
 Rules: import only cv2, numpy, math. No files, network or 'from' imports. Sizes relative to the frame.
+Never copy words, names or quotes from the reference video: any text must come from ctx["params"].get("text", "") and draw nothing textual when it is empty.
 Never cover the face with text or graphics. Ease in at the start and out at the end.
 Return a uint8 image with the same shape. Reply with one ```python block only.
 TECHNIQUE: """
@@ -54,8 +62,9 @@ def _win_kwargs() -> dict[str, Any]:
 
 def client() -> Any:
     from google import genai
+    from google.genai import types
 
-    return genai.Client()
+    return genai.Client(http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)))
 
 
 def upload(c: Any, path: str) -> Any:
@@ -99,7 +108,23 @@ def ask(c: Any, parts: list[Any], as_json: bool = False) -> str:
         except Exception as exc:
             last_exc = exc
             msg = str(exc).lower()
-            if any(tok in msg for tok in ("404", "not found", "not_found", "unsupported")):
+            if any(
+                tok in msg
+                for tok in (
+                    "404",
+                    "not found",
+                    "not_found",
+                    "unsupported",
+                    "503",
+                    "unavailable",
+                    "overloaded",
+                    "high demand",
+                    "429",
+                    "resource_exhausted",
+                    "quota",
+                )
+            ):
+                print(f"[learn] model {model_name} unavailable ({type(exc).__name__}: {str(exc)[:140]}), trying next model...", flush=True)
                 continue
             raise
     assert last_exc is not None
@@ -112,6 +137,10 @@ def code_block(text: str) -> str:
 
 
 def save(card: dict[str, Any], code: str) -> None:
+    # auto.py offers windows of 2.2 to 2.6 s: a longer minimum means the technique is never used
+    when = card.setdefault("when", {})
+    when["min_len"] = min(2.0, float(when.get("min_len") or 1.0))
+    card["length"] = min(2.4, float(card.get("length") or 2.0))
     os.makedirs(plugins.STORE, exist_ok=True)
     card_path, code_path = plugins.paths(card["id"])
     card.pop("approved_sha", None)
@@ -124,7 +153,7 @@ def save(card: dict[str, Any], code: str) -> None:
 def build(card: dict[str, Any], write: Callable[[str], str], tries: int = 3) -> bool:
     """write(prompt) returns code. Errors from the test go back to the writer."""
     prompt = CODE + json.dumps(card)
-    for _ in range(tries):
+    for attempt in range(1, tries + 1):
         code = code_block(write(prompt))
         save(card, code)
         try:
@@ -132,6 +161,7 @@ def build(card: dict[str, Any], write: Callable[[str], str], tries: int = 3) -> 
             plugins.smoke_test(card["id"])
             return True
         except (ValueError, KeyError, SyntaxError, subprocess.TimeoutExpired) as exc:
+            print(f"[learn] {card['id']} attempt {attempt}/{tries} failed: {exc}", flush=True)
             prompt = f"{CODE}{json.dumps(card)}\nYour last code failed: {exc}\n```python\n{code}```"
     for p in plugins.paths(card["id"]):
         if os.path.exists(p):
@@ -151,37 +181,47 @@ def _parse_cards(raw_text: str) -> list[dict[str, Any]]:
     return []
 
 
-def learn(ref: str) -> dict[str, list[str]]:
+def learn(ref: str) -> dict[str, Any]:
     c = client()
     uploaded = upload(c, ref)
     learned_ids: list[str] = []
     skipped_ids: list[str] = []
     failed_ids: list[str] = []
+    errors: dict[str, str] = {}
     try:
         video = video_part(uploaded, 8)
         cards = _parse_cards(ask(c, [video, FIND], as_json=True))[:4]
+        print(f"[learn] found {len(cards)} candidate technique(s): {[c.get('id') for c in cards]}", flush=True)
         for card in cards:
             card["id"] = re.sub(r"[^a-z0-9_]", "", str(card.get("id", "")).lower())[:40]
             if not card["id"] or os.path.exists(plugins.paths(card["id"])[0]):
-                print("skipped (no id, or already learned):", card["id"])
+                print("skipped (no id, or already learned):", card["id"], flush=True)
                 if card["id"]:
                     skipped_ids.append(card["id"])
                 continue
             if card.get("not_possible"):
-                print(card["id"], "limit:", card["not_possible"])
-            ok = build(card, lambda prompt: ask(c, [video, prompt]))
+                print(card["id"], "limit:", card["not_possible"], flush=True)
+            try:
+                ok = build(card, lambda prompt: ask(c, [video, prompt]))
+            except Exception as exc:
+                ok = False
+                errors[card["id"]] = f"{type(exc).__name__}: {exc}"
+                for p in plugins.paths(card["id"]):
+                    if os.path.exists(p):
+                        os.remove(p)
+                print(card["id"], "ERROR:", errors[card["id"]], flush=True)
             if ok:
                 learned_ids.append(card["id"])
             else:
                 failed_ids.append(card["id"])
-            print(card["id"], "saved as candidate" if ok else "FAILED its tests")
+            print(card["id"], "saved as candidate" if ok else "FAILED its tests", flush=True)
     finally:
         try:
             if getattr(uploaded, "name", None):
                 c.files.delete(name=uploaded.name)
         except Exception:
             pass
-    return {"learned": learned_ids, "skipped": skipped_ids, "failed": failed_ids}
+    return {"learned": learned_ids, "skipped": skipped_ids, "failed": failed_ids, "errors": errors}
 
 
 def preview(card_id: str, clip: str, seconds: float = 4.0, out_path: Optional[str] = None) -> str:

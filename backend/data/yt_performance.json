@@ -1,5 +1,526 @@
 {
-  "last_synced": "2026-12-26T16:19:08.647004+00:00",
-  "videos": {},
-  "channels": {}
+  "last_synced": "2026-12-29T06:29:47.736716+00:00",
+  "videos": {
+    "imDv1hJzhlw": {
+      "published": "2026-12-09T02:28:36Z",
+      "views": 462,
+      "likes": 7,
+      "comments": 0,
+      "engagement_pct": 1.52,
+      "top_comments": []
+    },
+    "20iN0aWtMCQ": {
+      "published": "2026-12-09T09:18:12Z",
+      "views": 712,
+      "likes": 11,
+      "comments": 3,
+      "engagement_pct": 1.54,
+      "top_comments": []
+    },
+    "dkSW-0HYqFs": {
+      "published": "2026-12-12T15:59:25Z",
+      "views": 12,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "kcOcmoiDZoU": {
+      "published": "2026-12-01T13:30:11Z",
+      "views": 468,
+      "likes": 9,
+      "comments": 4,
+      "engagement_pct": 1.92,
+      "top_comments": []
+    },
+    "tbFDFpG_GVo": {
+      "published": "2026-12-01T16:00:05Z",
+      "views": 346,
+      "likes": 8,
+      "comments": 0,
+      "engagement_pct": 2.31,
+      "top_comments": []
+    },
+    "nDy13JUDiKc": {
+      "published": "2026-12-02T03:30:37Z",
+      "views": 622,
+      "likes": 26,
+      "comments": 0,
+      "engagement_pct": 4.18,
+      "top_comments": []
+    },
+    "TJjQULoqPjk": {
+      "published": "2026-12-02T07:00:09Z",
+      "views": 498,
+      "likes": 18,
+      "comments": 3,
+      "engagement_pct": 3.61,
+      "top_comments": []
+    },
+    "Em1CMEUHLPE": {
+      "published": "2026-12-02T10:30:22Z",
+      "views": 460,
+      "likes": 12,
+      "comments": 2,
+      "engagement_pct": 2.61,
+      "top_comments": []
+    },
+    "ptDWvapXVZg": {
+      "published": "2026-12-02T13:30:28Z",
+      "views": 540,
+      "likes": 20,
+      "comments": 2,
+      "engagement_pct": 3.7,
+      "top_comments": []
+    },
+    "fk607WW-rgQ": {
+      "published": "2026-12-03T03:30:07Z",
+      "views": 346,
+      "likes": 17,
+      "comments": 1,
+      "engagement_pct": 4.91,
+      "top_comments": []
+    },
+    "XOG8JLZp2OQ": {
+      "published": "2026-12-03T10:30:28Z",
+      "views": 2691,
+      "likes": 106,
+      "comments": 6,
+      "engagement_pct": 3.94,
+      "top_comments": []
+    },
+    "1DoQeHjBnWQ": {
+      "published": "2026-12-03T16:15:02Z",
+      "views": 6,
+      "likes": 2,
+      "comments": 0,
+      "engagement_pct": 33.33,
+      "top_comments": []
+    },
+    "sNVOpVVSMbA": {
+      "published": "2026-12-03T11:00:36Z",
+      "views": 1194,
+      "likes": 21,
+      "comments": 0,
+      "engagement_pct": 1.76,
+      "top_comments": []
+    },
+    "pbGLIysTU1M": {
+      "published": "2026-12-03T13:30:16Z",
+      "views": 356,
+      "likes": 16,
+      "comments": 4,
+      "engagement_pct": 4.49,
+      "top_comments": []
+    },
+    "j6zn4jvVwgc": {
+      "published": "2026-12-03T16:00:08Z",
+      "views": 217,
+      "likes": 13,
+      "comments": 1,
+      "engagement_pct": 5.99,
+      "top_comments": []
+    },
+    "7looZt_s1VY": {
+      "published": "2026-12-04T07:00:13Z",
+      "views": 290,
+      "likes": 8,
+      "comments": 1,
+      "engagement_pct": 2.76,
+      "top_comments": []
+    },
+    "KRO71oSdTwE": {
+      "published": "2026-12-04T10:15:25Z",
+      "views": 1516,
+      "likes": 47,
+      "comments": 4,
+      "engagement_pct": 3.1,
+      "top_comments": []
+    },
+    "2Q4MrPfZzPk": {
+      "published": "2026-12-04T13:30:08Z",
+      "views": 466,
+      "likes": 15,
+      "comments": 1,
+      "engagement_pct": 3.22,
+      "top_comments": []
+    },
+    "60nPMmcRZg4": {
+      "published": "2026-12-04T13:30:18Z",
+      "views": 26,
+      "likes": 2,
+      "comments": 0,
+      "engagement_pct": 7.69,
+      "top_comments": []
+    },
+    "Q2S197_ITgE": {
+      "published": "2026-12-04T16:00:12Z",
+      "views": 1327,
+      "likes": 32,
+      "comments": 2,
+      "engagement_pct": 2.41,
+      "top_comments": []
+    },
+    "VMwJX87uDRs": {
+      "published": "2026-12-04T16:00:17Z",
+      "views": 105,
+      "likes": 3,
+      "comments": 0,
+      "engagement_pct": 2.86,
+      "top_comments": []
+    },
+    "WDywYzmLbD4": {
+      "published": "2026-12-05T03:30:20Z",
+      "views": 251,
+      "likes": 9,
+      "comments": 0,
+      "engagement_pct": 3.59,
+      "top_comments": []
+    },
+    "AzAdsOP0lG4": {
+      "published": "2026-12-22T04:30:07Z",
+      "views": 0,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "oUM2TodbG4g": {
+      "published": "2026-12-05T07:00:25Z",
+      "views": 274,
+      "likes": 9,
+      "comments": 1,
+      "engagement_pct": 3.28,
+      "top_comments": []
+    },
+    "zhhm_V83ceM": {
+      "published": "2026-12-10T07:00:06Z",
+      "views": 8,
+      "likes": 1,
+      "comments": 0,
+      "engagement_pct": 12.5,
+      "top_comments": []
+    },
+    "_Ka6rEx3zmw": {
+      "published": "2026-12-05T10:30:31Z",
+      "views": 268,
+      "likes": 6,
+      "comments": 1,
+      "engagement_pct": 2.24,
+      "top_comments": []
+    },
+    "xo7a5VkxmWA": {
+      "published": "2026-12-05T13:30:01Z",
+      "views": 410,
+      "likes": 15,
+      "comments": 2,
+      "engagement_pct": 3.66,
+      "top_comments": []
+    },
+    "4zBR61Y5jFc": {
+      "published": "2026-12-05T16:00:13Z",
+      "views": 320,
+      "likes": 17,
+      "comments": 3,
+      "engagement_pct": 5.31,
+      "top_comments": []
+    },
+    "Ui1mx0ElrpM": {
+      "published": null,
+      "views": 7,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "V7Ld3mS3KtA": {
+      "published": "2026-12-06T03:30:15Z",
+      "views": 0,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "abe_YNTCxJg": {
+      "published": "2026-12-15T07:00:26Z",
+      "views": 5,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "FcxJKg6ZH34": {
+      "published": "2026-12-24T10:30:13Z",
+      "views": 5,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "-XGS8nj7FjQ": {
+      "published": "2026-12-24T10:30:05Z",
+      "views": 2,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "Vb8FKvrMI90": {
+      "published": "2026-12-06T13:30:15Z",
+      "views": 1240,
+      "likes": 37,
+      "comments": 3,
+      "engagement_pct": 2.98,
+      "top_comments": []
+    },
+    "otBuQta8nfk": {
+      "published": "2026-12-09T03:30:08Z",
+      "views": 77,
+      "likes": 3,
+      "comments": 0,
+      "engagement_pct": 3.9,
+      "top_comments": []
+    },
+    "mlrHd5cRMHA": {
+      "published": "2026-12-05T03:30:00Z",
+      "views": 105,
+      "likes": 1,
+      "comments": 0,
+      "engagement_pct": 0.95,
+      "top_comments": []
+    },
+    "Lk1UC7XJmjk": {
+      "published": "2026-12-07T02:00:06Z",
+      "views": 175,
+      "likes": 7,
+      "comments": 1,
+      "engagement_pct": 4.0,
+      "top_comments": []
+    },
+    "kXYWMPoMK6k": {
+      "published": "2026-12-08T03:30:30Z",
+      "views": 238,
+      "likes": 7,
+      "comments": 0,
+      "engagement_pct": 2.94,
+      "top_comments": []
+    },
+    "mVcPd8NHDe8": {
+      "published": "2026-12-03T13:30:28Z",
+      "views": 184,
+      "likes": 7,
+      "comments": 0,
+      "engagement_pct": 3.8,
+      "top_comments": []
+    },
+    "4v1V76_6gV0": {
+      "published": "2026-12-10T07:00:32Z",
+      "views": 161,
+      "likes": 3,
+      "comments": 1,
+      "engagement_pct": 1.86,
+      "top_comments": []
+    },
+    "ekklWMn7EcM": {
+      "published": "2026-12-25T03:30:03Z",
+      "views": 6,
+      "likes": 1,
+      "comments": 0,
+      "engagement_pct": 16.67,
+      "top_comments": []
+    },
+    "KkL_SmhbvYI": {
+      "published": "2026-12-25T07:00:34Z",
+      "views": 4,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "64GspKaORxA": {
+      "published": "2026-12-26T03:30:14Z",
+      "views": 2,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "8cHftzmx8S4": {
+      "published": "2026-12-28T03:30:14Z",
+      "views": 3,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "qur7zC6n9io": {
+      "published": "2026-12-28T13:30:18Z",
+      "views": 21,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "WKlD7-IMvCw": {
+      "published": "2026-12-29T03:30:37Z",
+      "views": 2,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "dKXZZYz56GM": {
+      "published": null,
+      "views": 1,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "T11UWRUpkV0": {
+      "published": null,
+      "views": 1,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "dKOsn6nUoic": {
+      "published": null,
+      "views": 0,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "bmrirMKfZew": {
+      "published": "2026-12-25T04:00:39Z",
+      "views": 21,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "A6sXm61VOfM": {
+      "published": "2026-12-25T00:30:20Z",
+      "views": 5,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "b9dKPemJB4c": {
+      "published": "2026-12-24T15:00:36Z",
+      "views": 6,
+      "likes": 1,
+      "comments": 0,
+      "engagement_pct": 16.67,
+      "top_comments": []
+    },
+    "LAVeTM1SbaY": {
+      "published": "2026-12-24T11:30:28Z",
+      "views": 7,
+      "likes": 1,
+      "comments": 0,
+      "engagement_pct": 14.29,
+      "top_comments": []
+    },
+    "i6tIoOrlgx8": {
+      "published": "2026-12-24T07:30:15Z",
+      "views": 7,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "um6WZAfSt8A": {
+      "published": "2026-12-24T04:00:08Z",
+      "views": 1,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "8JOjvj9mtYg": {
+      "published": "2026-12-24T00:30:24Z",
+      "views": 3,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "z9qXpWay9Dw": {
+      "published": "2026-12-23T15:00:33Z",
+      "views": 19,
+      "likes": 1,
+      "comments": 0,
+      "engagement_pct": 5.26,
+      "top_comments": []
+    },
+    "W3Hx3hbvC6s": {
+      "published": "2026-12-23T11:30:26Z",
+      "views": 9,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "pjS1y2kpCZo": {
+      "published": "2026-12-23T07:30:03Z",
+      "views": 10,
+      "likes": 1,
+      "comments": 0,
+      "engagement_pct": 10.0,
+      "top_comments": []
+    },
+    "Yb0Ws63KYuc": {
+      "published": "2026-12-23T04:00:36Z",
+      "views": 2,
+      "likes": 0,
+      "comments": 0,
+      "engagement_pct": 0.0,
+      "top_comments": []
+    },
+    "LjZPT9LcVVw": {
+      "published": "2026-12-23T00:30:32Z",
+      "views": 12,
+      "likes": 2,
+      "comments": 0,
+      "engagement_pct": 16.67,
+      "top_comments": []
+    },
+    "PEc5e5xiXV8": {
+      "published": "2026-12-22T11:30:14Z",
+      "views": 4,
+      "likes": 1,
+      "comments": 0,
+      "engagement_pct": 25.0,
+      "top_comments": []
+    },
+    "ur8WBV6dnyE": {
+      "published": "2026-12-22T07:30:33Z",
+      "views": 6,
+      "likes": 1,
+      "comments": 0,
+      "engagement_pct": 16.67,
+      "top_comments": []
+    },
+    "AWBy5b-vWGA": {
+      "published": "2026-12-22T04:00:00Z",
+      "views": 13,
+      "likes": 1,
+      "comments": 0,
+      "engagement_pct": 7.69,
+      "top_comments": []
+    }
+  },
+  "channels": {
+    "ig": {
+      "channel_id": "UCtVm-zVog4xp15dwdlk-0kw",
+      "title": "It's Me Vibha",
+      "subscribers": 948,
+      "total_views": 214068,
+      "video_count": 108
+    }
+  }
 }

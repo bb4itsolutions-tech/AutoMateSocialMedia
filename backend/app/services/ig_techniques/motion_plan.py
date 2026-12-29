@@ -16,7 +16,13 @@ STYLES = {
     "orbit_3d": "3D Gallery",
     "music_video": "Music Video",
 }
-PREVIEW_STYLES = {"edit_engine": "Smart Director", "auto_director": "Auto Director", **STYLES}
+PREVIEW_STYLES = {
+    "edit_engine": "Smart Director",
+    "smart_engine": "Smart Director",
+    "kinetic_text": "Kinetic Typography",
+    "auto_director": "Auto Director",
+    **STYLES,
+}
 
 
 def rhythm(beats: list[tuple[float, float]], duration: float) -> dict:

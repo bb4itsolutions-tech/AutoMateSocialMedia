@@ -2397,6 +2397,139 @@
       "narrator_tone": "satire",
       "voice_profile": "cute_female",
       "updated_at": "2026-12-07T12:49:27.426115+00:00"
+    },
+    "sched_7cbdbbeb-791": {
+      "vibe": "cinematic",
+      "color_grade": "none",
+      "effects": [
+        "frame",
+        "detail",
+        "duotone",
+        "portrait_film"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Thodi cute, thodi killer\u2026 \ud83d\ude09\u2764\ufe0f\u200d\ud83d\udd25\u2728",
+      "updated_at": "2026-12-24T06:42:01.130836+00:00"
+    },
+    "sched_5622afdf-af1": {
+      "vibe": "cinematic",
+      "color_grade": "none",
+      "effects": [
+        "action",
+        "gallery",
+        "burst",
+        "orbit_3d"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "updated_at": "2026-12-24T06:43:55.026977+00:00"
+    },
+    "sched_b680ace0-53e": {
+      "vibe": "cinematic",
+      "color_grade": "none",
+      "effects": [
+        "orbit",
+        "burst",
+        "gallery",
+        "orbit_3d"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Video by prernayadavofficial",
+      "updated_at": "2026-12-24T06:45:40.396242+00:00"
+    },
+    "sched_97b07b47-18d": {
+      "vibe": "cinematic",
+      "color_grade": "none",
+      "effects": [],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Lost in the mist, found in nature. \ud83c\udf3f",
+      "updated_at": "2026-12-27T05:35:33.825279+00:00"
+    },
+    "sched_fa62e23a-e24": {
+      "vibe": "cinematic",
+      "color_grade": "none",
+      "effects": [
+        "reveal"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "hook_text": "Lost in the mist, found in nature. \ud83c\udf3f",
+      "updated_at": "2026-12-24T06:49:02.350556+00:00"
+    },
+    "sched_49739e36-966": {
+      "vibe": "hype",
+      "color_grade": "none",
+      "effects": [
+        "light",
+        "contrast",
+        "portrait_film"
+      ],
+      "caption_style": "hormozi",
+      "caption_mode": "romanized",
+      "updated_at": "2026-12-27T05:37:07.013346+00:00"
+    },
+    "sched_9579af29-ce6": {
+      "vibe": "cinematic",
+      "color_grade": "warm",
+      "effects": [
+        "behind_text",
+        "leak",
+        "punch"
+      ],
+      "caption_style": "auto",
+      "caption_mode": "romanized",
+      "hook_text": "Chadhti jawani meri",
+      "updated_at": "2026-12-28T04:40:05.860575+00:00"
+    },
+    "sched_c5bf4685-c88": {
+      "vibe": "cinematic",
+      "color_grade": "dark",
+      "effects": [
+        "behind_text",
+        "depth",
+        "pull",
+        "punch",
+        "transition"
+      ],
+      "caption_style": "auto",
+      "caption_mode": "romanized",
+      "hook_text": "Heavy driver",
+      "updated_at": "2026-12-28T04:42:57.233536+00:00"
+    },
+    "sched_72021003-a25": {
+      "vibe": "cinematic",
+      "color_grade": "fast",
+      "effects": [
+        "breakout",
+        "color_pop",
+        "parallax",
+        "punch",
+        "push",
+        "transition"
+      ],
+      "caption_style": "auto",
+      "caption_mode": "romanized",
+      "hook_text": "Pure aesthetic vibe",
+      "updated_at": "2026-12-29T05:21:43.074607+00:00"
+    },
+    "sched_993932bc-425": {
+      "vibe": "cinematic",
+      "color_grade": "fast",
+      "effects": [
+        "panels",
+        "polaroid",
+        "punch",
+        "push",
+        "speed_ramp",
+        "transition"
+      ],
+      "caption_style": "auto",
+      "caption_mode": "romanized",
+      "hook_text": "Pure aesthetic vibe",
+      "updated_at": "2026-12-29T05:23:00.158581+00:00"
     }
   }
 }

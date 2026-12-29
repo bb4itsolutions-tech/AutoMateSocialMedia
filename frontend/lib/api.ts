@@ -61,6 +61,15 @@ export interface Job {
   created_at: string;
 }
 
+export interface SelectedEdit {
+  source: "creative" | "preview";
+  style: string;
+  cut_title: string;
+  cut_summary?: string;
+  lab_applied?: string | null;
+  selected_at?: string;
+}
+
 export interface LibraryItem {
   ig_username?: string;
   id: string;
@@ -79,6 +88,7 @@ export interface LibraryItem {
   uploaded_to_youtube?: boolean;
   youtube_url?: string | null;
   created_at?: string;
+  selected_edit?: SelectedEdit | null;
 }
 
 export interface ScheduleItem {
@@ -96,6 +106,7 @@ export interface ScheduleItem {
   youtube_url?: string;
   error?: string | null;
   part_number?: number | null;
+  selected_edit?: SelectedEdit | null;
 }
 
 export interface SchedulerStatus {
@@ -528,6 +539,7 @@ export const renderYouTubeLabPreview = (payload: {
 export const getProviders = () => request<Array<{ provider: string; daily_limit: number; used_today: number }>>("/api/providers");
 export const motionStyles = {
   edit_engine: "Smart Director (No Gemini)",
+  kinetic_text: "Kinetic Typography (Speech)",
   auto_director: "Auto Director",
   luxury_fashion: "Luxury Fashion",
   orbit_3d: "3D Gallery",
@@ -616,6 +628,10 @@ export const previewIGTechnique = (key: string, item: string) =>
   );
 export type PreviewResult = {
     cut_title?: string;
+    cut_summary?: string;
+    lab_applied?: string | null;
+    selected_for_schedule?: boolean;
+    hook_text?: string;
     review_status?: string | null;
     review_detail?: string | null;
     applied_style?: string | null;
@@ -635,6 +651,29 @@ export const creativePreviews = (id: string, generate = false) =>
   });
 export const previewEditLibraryItem = (itemId: string, style?: MotionStyle, refrain = "") =>
   request<PreviewResult>(`/api/library/${encodeURIComponent(itemId)}/preview-edit${style ? "?style=" + style + "&refrain=" + encodeURIComponent(refrain) : ""}`, { method: "POST" });
+export const selectLibraryEdit = (
+  itemId: string,
+  payload: {
+    source: "creative" | "preview";
+    style: string;
+    cut_title?: string;
+    cut_summary?: string;
+  }
+) =>
+  request<{
+    item_id: string;
+    selected_edit: SelectedEdit;
+    queued: boolean;
+    scheduled_slot?: string | null;
+  }>(`/api/library/${encodeURIComponent(itemId)}/select-edit`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+export const clearLibraryEdit = (itemId: string) =>
+  request<{ item_id: string; selected_edit: null }>(
+    `/api/library/${encodeURIComponent(itemId)}/select-edit`,
+    { method: "DELETE" }
+  );
 export const aiEditJob = (
   jobId: string,
   payload: {

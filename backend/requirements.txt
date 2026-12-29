@@ -23,3 +23,5 @@ imageio-ffmpeg
 scenedetect
 av>=14
 faster-whisper
+onnxruntime
+sherpa-onnx

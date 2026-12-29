@@ -108,6 +108,8 @@ class CreativeCut:
         self.cool = self.music["mood"] in ("quiet", "emotional", "romantic")
         self.accent = RED if self.red else (113, 63, 52) if self.cool else (95, 32, 143)
         self.zoom = 1. if spec["portrait"] else .12
+        if w <= 768:
+            self.zoom = min(self.zoom, .18)
         if any(s.get("size", 0) > .4 for s in self.a["samples"]):
             self.zoom *= .32
         self.x = np.linspace(0, 1, w, dtype=np.float32)[None, :]
@@ -157,7 +159,7 @@ class CreativeCut:
         tx = max(-z, min(0., .5-(1+z)*self.focus[0]))
         ty = max(-z, min(0., .32-(1+z)*self.focus[1]))
         mat = np.float32([[1+z,0,self.w*tx],[0,1+z,self.h*ty]])
-        return cv2.warpAffine(image, mat, (self.w,self.h), flags=cv2.INTER_CUBIC,
+        return cv2.warpAffine(image, mat, (self.w,self.h), flags=cv2.INTER_LANCZOS4,
                               borderMode=cv2.BORDER_REPLICATE)
 
     def selective(self, frame):

@@ -15,7 +15,7 @@ from app.models import Job, JobStatus, Metadata, YouTubeResult
 from app.services.ai_metadata import generate_metadata
 from app.services.download.manager import download_video
 from app.services.learning_memory import build_learning_context
-from app.services.local_library import get_library_item, mark_library_uploaded_by_url
+from app.services.local_library import find_existing_by_url, get_library_item, mark_library_uploaded_by_url
 from app.services.ig_techniques.edit_history import save_studio, remember
 from app.services.youtube_upload import resolve_credentials_path, upload_to_youtube
 from app.websocket import ConnectionManager
@@ -33,15 +33,17 @@ def instagram_job(url: str) -> bool:
 
 
 async def prepare_studio_upload(job: Job) -> str:
-    """Route direct IG uploads through the same local director as the scheduler."""
-    from app.services.scheduler import get_scheduler_config
+    """Route direct IG uploads through the same local director & locked Library selection as the scheduler."""
+    import shutil
+    from app.services.scheduler import _derive_ig_hook_text, get_scheduler_config
     from app.services.ai_director import generate_edit_plan
     from app.services.fx_renderer import render_ai_effects, verify_original_timeline
+    from app.services.edit_engine import ARCHETYPE_TITLES
 
     current = Path(job.video_path)
     cfg = get_scheduler_config()
     ig_style = str(cfg.get("ig_edit_style") or "edit_engine")
-    if (ig_style not in {"auto_director", "edit_engine"} or not cfg.get("enable_ai_fx", True)
+    if (ig_style not in {"auto_director", "edit_engine", "smart_engine", "kinetic_text", *ARCHETYPE_TITLES.keys()} or not cfg.get("enable_ai_fx", True)
             or not instagram_job(job.instagram_url)):
         return str(current)
     backup = current.with_name("original" + current.suffix)
@@ -49,18 +51,43 @@ async def prepare_studio_upload(job: Job) -> str:
     if current.name.startswith("directed_") and backup.is_file():
         await asyncio.to_thread(verify_original_timeline, str(original), str(current))
         return str(current)
-    output = current.with_name(f"directed_{uuid4().hex}.mp4")
-    if ig_style == "edit_engine":
-        from app.services.edit_engine import run_edit_engine
 
-        await asyncio.to_thread(
-            run_edit_engine,
+    parsed_url = urlsplit(job.instagram_url or "")
+    lib_item = get_library_item(parsed_url.netloc) if parsed_url.scheme == "lib" else find_existing_by_url(job.instagram_url or "")
+    output = current.with_name(f"directed_{uuid4().hex}.mp4")
+
+    if isinstance(lib_item, dict) and isinstance(lib_item.get("selected_edit"), dict):
+        sel = lib_item["selected_edit"]
+        locked_mp4 = Path(str(sel.get("locked_video_path") or ""))
+        orig_stat = original.stat()
+        if (
+            locked_mp4.is_file()
+            and locked_mp4.stat().st_size > 0
+            and sel.get("source_size") == orig_stat.st_size
+            and bool(sel.get("mirror_horizontal", False)) == bool(cfg.get("ig_mirror_flip", False))
+        ):
+            shutil.copy2(str(locked_mp4), str(output))
+            await asyncio.to_thread(verify_original_timeline, str(original), str(output))
+            return str(output)
+        if sel.get("style") in {*ARCHETYPE_TITLES.keys(), "edit_engine", "smart_engine", "kinetic_text"}:
+            ig_style = str(sel["style"])
+
+    if ig_style in {"edit_engine", "smart_engine", "kinetic_text", *ARCHETYPE_TITLES.keys()}:
+        from app.services.edit_engine_runner import render_with_engine
+
+        is_kinetic = ig_style == "kinetic_text"
+        hook_txt = _derive_ig_hook_text(lib_item or {"ig_caption": ""})
+        await render_with_engine(
             str(original),
             str(output),
-            use_speech=bool(cfg.get("enable_captions", False)),
+            style="kinetic_text" if is_kinetic else "edit_engine",
+            use_speech=None if cfg.get("enable_captions", False) else False,
             mirror_horizontal=bool(cfg.get("ig_mirror_flip", False)),
+            hook_text="" if is_kinetic else hook_txt,
+            render_hook_banner=bool(hook_txt) and not is_kinetic,
             subscribe_cta=bool(cfg.get("subscribe_cta", True)),
             subscribe_text=str(cfg.get("subscribe_text") or "Subscribe for more")[:36],
+            archetype_override=ig_style if ig_style in ARCHETYPE_TITLES else None,
         )
         await asyncio.to_thread(verify_original_timeline, str(original), str(output))
         return str(output)

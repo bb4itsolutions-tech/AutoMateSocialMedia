@@ -623,7 +623,48 @@ async def ai_edit_job(
 
     meta = job.job_metadata
     cfg = get_scheduler_config()
-    auto = (instagram_job(job.instagram_url) and cfg.get("ig_edit_style") == "auto_director"
+    ig_cfg_style = str(cfg.get("ig_edit_style") or "edit_engine")
+    if (
+        instagram_job(job.instagram_url)
+        and ig_cfg_style in {"edit_engine", "smart_engine", "kinetic_text"}
+        and cfg.get("enable_ai_fx", True)
+        and payload.enabled_effects is None
+    ):
+        from app.services.edit_engine_runner import render_with_engine
+        from app.services.scheduler import _derive_ig_hook_text
+
+        ts = int(asyncio.get_running_loop().time() * 1000)
+        edited_path = current_path.parent / f"directed_{ts}{current_path.suffix}"
+        is_kinetic = ig_cfg_style == "kinetic_text"
+        hook_txt = (
+            payload.hook_text_override.strip()[:60]
+            if (payload.hook_text_override and payload.hook_text_override.strip())
+            else _derive_ig_hook_text({"ig_caption": (meta.ig_caption if meta else "") or ""})
+        )
+        ee_res = await render_with_engine(
+            str(original_backup),
+            str(edited_path),
+            style=ig_cfg_style,
+            use_speech=None if payload.captions_enabled else False,
+            mirror_horizontal=bool(payload.mirror_horizontal or cfg.get("ig_mirror_flip")),
+            hook_text="" if is_kinetic else hook_txt,
+            render_hook_banner=bool(payload.render_hook_banner and hook_txt) and not is_kinetic,
+            subscribe_cta=bool(payload.subscribe_cta) and not is_kinetic,
+            subscribe_text=(payload.subscribe_text or "Subscribe for more").strip()[:36],
+        )
+        fx_list = sorted({e.get("type", "") for e in ((ee_res.get("plan") or {}).get("events") or []) if e.get("type")})
+        record_editing_choice(
+            vibe="cinematic",
+            effects=fx_list or [ig_cfg_style],
+            hook_text=hook_txt,
+        )
+        job.video_path = str(edited_path)
+        session.add(job)
+        session.commit()
+        session.refresh(job)
+        return JobRead.from_job(job)
+
+    auto = (instagram_job(job.instagram_url) and ig_cfg_style == "auto_director"
             and cfg.get("enable_ai_fx", True) and payload.enabled_effects is None)
     edl = await generate_edit_plan(
         video_path=str(original_backup),

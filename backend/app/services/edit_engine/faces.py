@@ -8,7 +8,13 @@ from typing import Any, Optional
 import cv2
 import numpy as np
 
-_MODEL_PATH = Path(__file__).resolve().parents[3] / "models" / "face_landmarker.task"
+_HERE = Path(__file__).resolve().parent
+_MODEL_CANDIDATES = (
+    _HERE / "face_landmarker.task",
+    _HERE.parents[2] / "models" / "face_landmarker.task",
+    _HERE.parents[3] / "models" / "face_landmarker.task",
+)
+_MODEL_PATH = next((p for p in _MODEL_CANDIDATES if p.is_file()), _MODEL_CANDIDATES[-1])
 _model: Any = None
 
 

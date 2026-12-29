@@ -65,7 +65,7 @@ export function WorkspaceOverview() {
   const problem = issues?.[0];
   const last = Math.max(0, upcoming.length-count);
   const start = Math.min(offset,last);
-  const active = status?.config.enable_ai_fx && status.config.ig_edit_style==="auto_director";
+  const active = status?.config.enable_ai_fx && ["edit_engine", "smart_engine", "kinetic_text", "auto_director"].includes(status.config.ig_edit_style || "");
   const metrics = [
     ["Library videos", library?.length, LibraryBig, "text-purple-300 bg-purple-500/15", "/library"],
     ["In queue", queue ? waiting.length : undefined, CalendarClock, "text-sky-300 bg-sky-400/10", "/schedule"],

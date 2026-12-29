@@ -1,13 +1,15 @@
-"""Plan-driven editor (no Gemini) with optional app hook banner & Subscribe CTA."""
+"""Plan-driven editor: python engine.py in.mp4 plan.json out.mp4 [--mattes cache.npz]"""
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from typing import Any, Optional
 
@@ -15,11 +17,19 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from app.services.win_subprocess import no_window_kwargs
-from . import plugins
+HERE = os.path.dirname(os.path.abspath(__file__))
+_WIN_FLAGS = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if sys.platform == "win32" else {}
+
+try:
+    from . import moves, plugins
+except ImportError:
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import moves  # type: ignore[no-redef]
+    import plugins  # type: ignore[no-redef]
 
 FONT_DIRS = [
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts"),
+    os.path.join(HERE, "fonts"),
     "/usr/share/fonts",
     "C:/Windows/Fonts",
 ]
@@ -130,9 +140,16 @@ def hexrgba(s: str) -> tuple[int, int, int, int]:
 
 class Grade:
     def __init__(self, w: int, h: int, g: dict[str, Any]) -> None:
+        contrast = float(g.get("contrast", 0.0))
+        warm = float(g.get("warmth", 0.0))
+        vig_amt = float(g.get("vignette", 0.0))
+        self.identity = abs(contrast) < 1e-4 and abs(warm) < 1e-4 and abs(vig_amt) < 1e-4
+        if self.identity:
+            self.lut = None
+            self.vig = None
+            return
         x = np.arange(256, dtype=np.float32) / 255
-        curve = x + g.get("contrast", 0.25) * x * (1 - x) * (2 * x - 1)
-        warm = g.get("warmth", 0.5)
+        curve = x + contrast * x * (1 - x) * (2 * x - 1)
         lut = np.stack(
             [
                 curve + warm * (0.06 * (1 - x) ** 2 * x * 4 - 0.045 * x ** 2 * (1 - x) * 4),
@@ -142,12 +159,38 @@ class Grade:
             -1,
         )
         self.lut = np.clip(lut * 255, 0, 255).astype(np.uint8).reshape(256, 1, 3)
-        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-        r = np.sqrt(((xx / w - 0.5) / 0.75) ** 2 + ((yy / h - 0.5) / 0.75) ** 2)
-        self.vig = (1 - g.get("vignette", 0.22) * np.clip(r - 0.45, 0, 1) ** 1.3 * 1.8)[..., None].astype(np.float32)
+        if vig_amt > 1e-4:
+            yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+            r = np.sqrt(((xx / w - 0.5) / 0.75) ** 2 + ((yy / h - 0.5) / 0.75) ** 2)
+            self.vig = (1 - vig_amt * np.clip(r - 0.45, 0, 1) ** 1.3 * 1.8)[..., None].astype(np.float32)
+        else:
+            self.vig = None
 
     def __call__(self, f: np.ndarray) -> np.ndarray:
-        return (cv2.LUT(f, self.lut) * self.vig).astype(np.uint8)
+        if self.identity or self.lut is None:
+            return f
+        out = cv2.LUT(f, self.lut)
+        if self.vig is not None:
+            return np.clip(out.astype(np.float32) * self.vig, 0, 255).astype(np.uint8)
+        return out
+
+
+def _guided_refine(guide_bgr: np.ndarray, alpha: np.ndarray, radius: int = 8, eps: float = 1.5e-3) -> np.ndarray:
+    """Fast O(N) edge-aware guided filter that snaps coarse segmentation edges to true hair/shoulder boundaries."""
+    I = cv2.cvtColor(guide_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+    p = alpha.astype(np.float32)
+    ksize = (2 * radius + 1, 2 * radius + 1)
+    mean_I = cv2.boxFilter(I, cv2.CV_32F, ksize)
+    mean_p = cv2.boxFilter(p, cv2.CV_32F, ksize)
+    corr_I = cv2.boxFilter(I * I, cv2.CV_32F, ksize)
+    corr_Ip = cv2.boxFilter(I * p, cv2.CV_32F, ksize)
+    var_I = np.maximum(0.0, corr_I - mean_I * mean_I)
+    cov_Ip = corr_Ip - mean_I * mean_p
+    a = cov_Ip / (var_I + eps)
+    b = mean_p - a * mean_I
+    mean_a = cv2.boxFilter(a, cv2.CV_32F, ksize)
+    mean_b = cv2.boxFilter(b, cv2.CV_32F, ksize)
+    return np.clip(mean_a * I + mean_b, 0.0, 1.0)
 
 
 class Mattes:
@@ -155,17 +198,22 @@ class Mattes:
         self.m = np.load(cache)["m"] if cache and os.path.exists(cache) else None
         self.fn = None
         self.memo: dict[int, np.ndarray] = {}
+        self._prev_idx: int = -99
+        self._prev_refined: Optional[np.ndarray] = None
 
     def raw(self, i: int, frame: np.ndarray) -> np.ndarray:
         if self.m is not None and i < len(self.m):
             return self.m[i]
         if i not in self.memo:
             if self.fn is None:
-                from .matte import matte
+                try:
+                    from .matte import matte
+                except ImportError:
+                    from matte import matte  # type: ignore[no-redef]
 
                 self.fn = matte
             self.memo[i] = self.fn(frame)
-            if len(self.memo) > 240:
+            if len(self.memo) > 300:
                 self.memo.pop(next(iter(self.memo)))
         return self.memo[i]
 
@@ -179,40 +227,55 @@ class Mattes:
             ]
             if near:
                 m = 0.6 * m + 0.4 * np.mean([self.m[j] for j in near], axis=0)
-        m = cv2.resize(m / 255, (frame.shape[1], frame.shape[0]), interpolation=cv2.INTER_CUBIC)
-        m = np.clip((m - 0.35) / 0.35, 0, 1)
-        return cv2.GaussianBlur(m, (0, 0), 1.2)[..., None]
+        m = cv2.resize(m / 255.0, (frame.shape[1], frame.shape[0]), interpolation=cv2.INTER_CUBIC)
+        m = np.clip((m - 0.32) / 0.38, 0.0, 1.0)
+        r_px = max(4, int(min(frame.shape[:2]) * 0.011))
+        m = _guided_refine(frame, m, radius=r_px, eps=1.2e-3)
+        # Temporal EMA smoothing within the same shot eliminates frame-to-frame mask shimmer
+        crossed_cut = any(min(self._prev_idx, i) < c * fps <= max(self._prev_idx, i) for c in cuts)
+        if self._prev_refined is not None and abs(i - self._prev_idx) == 1 and not crossed_cut:
+            if self._prev_refined.shape == m.shape:
+                m = 0.72 * m + 0.28 * self._prev_refined
+        self._prev_idx = i
+        self._prev_refined = m
+        return m[..., None]
 
 
 def zoom(f: np.ndarray, z: float, cx: float, cy: float, dx: float = 0) -> np.ndarray:
+    if abs(z - 1.0) < 0.002 and abs(dx) < 0.5:
+        return f
     H, W = f.shape[:2]
     m = np.float32([[z, 0, (1 - z) * cx * W + dx], [0, z, (1 - z) * cy * H]])
-    return cv2.warpAffine(f, m, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+    return cv2.warpAffine(f, m, (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT_101)
 
 
 def behind_text(frame: np.ndarray, mask: np.ndarray, e: dict[str, Any], t: float) -> np.ndarray:
     H, W = frame.shape[:2]
     u = t - e["start"]
     left = e["end"] - t
-    k = ease(u / 0.8)
-    a = min(1, u / 0.3, max(0, left) / 0.25)
-    col = hexrgba(e.get("color", "#6E1423"))
-    big = text_layer(e["text"].upper(), "Montserrat", int(W * 0.30), col, W * 0.92, shadow=False)
-    cy = e.get("y", 0.17) * H
+    k = ease(u / 0.7)
+    a = min(1.0, u / 0.25, max(0.0, left) / 0.25)
+    col = hexrgba(e.get("color", "#FFF4D6"))
+    big = text_layer(e["text"].upper(), "Anton", int(W * 0.34), col, W * 0.94, shadow=True, spacing=0.03)
+    cy = e.get("y", 0.19) * H
+    # Dim background slightly behind the giant 3D word so typography pops cleanly
+    dim_bg = (frame.astype(np.float32) * (1.0 - 0.16 * a * (1.0 - mask))).astype(np.uint8)
     back = place(
-        frame,
+        dim_bg,
         big,
         W / 2,
-        cy + (1 - k) * H * 0.07,
-        1 + 0.06 * u / max(0.1, e["end"] - e["start"]),
+        cy + (1 - k) * H * 0.06,
+        1 + 0.07 * u / max(0.1, e["end"] - e["start"]),
         a,
-        yaw=(1 - k) * 38,
-        pitch=(1 - k) * -22,
+        yaw=(1 - k) * 34,
+        pitch=(1 - k) * -18,
     )
     out = (back * (1 - mask) + frame * mask).astype(np.uint8)
     if e.get("sub"):
-        s = text_layer(e["sub"], "Lora-Italic", int(W * 0.085), hexrgba(e.get("sub_color", "#FFF6E6")), W * 0.8)
-        out = place(out, s, W / 2, H * e.get("sub_y", 0.84) + (1 - ease((u - 0.35) / 0.7)) * 40, 1, a * min(1, max(0, u - 0.35) / 0.4))
+        s = text_layer(e["sub"], "Lora-Italic", int(W * 0.082), hexrgba(e.get("sub_color", "#FFF6E6")), W * 0.82)
+        out = place(
+            out, s, W / 2, H * e.get("sub_y", 0.80) + (1 - ease((u - 0.3) / 0.6)) * 34, 1, a * min(1, max(0, u - 0.3) / 0.35)
+        )
     return out
 
 
@@ -280,30 +343,40 @@ def leak(frame: np.ndarray, strength: float, u: float) -> np.ndarray:
     return (255 - (255 - frame.astype(np.float32)) * (1 - col / 255)).astype(np.uint8)
 
 
-def person_fx(f: np.ndarray, mask: np.ndarray, e: dict[str, Any], t: float, past: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
+def person_fx(
+    f: np.ndarray, mask: np.ndarray, e: dict[str, Any], t: float, past: list[tuple[np.ndarray, np.ndarray]]
+) -> np.ndarray:
     H, W = f.shape[:2]
     k = ease((t - e["start"]) / 0.35) * ease((e["end"] - t) / 0.35)
     kind = e["type"]
     if kind == "color_pop":
-        bg = cv2.cvtColor(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
-        out = bg * (1 - mask) + f * mask
+        # High-contrast selective color: sleek darkened monochrome backdrop, vibrant subject
+        gray = cv2.cvtColor(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR).astype(np.float32)
+        muted_bg = (gray * 0.92 + f.astype(np.float32) * 0.08) * 0.78
+        subj_boost = np.clip(f.astype(np.float32) * 1.04, 0, 255)
+        out = muted_bg * (1 - mask) + subj_boost * mask
     elif kind == "depth":
-        small = cv2.GaussianBlur(cv2.resize(f, (W // 4, H // 4)), (0, 0), 4)
-        out = cv2.resize(small, (W, H)) * (1 - mask) + f * mask
+        # Unmistakable creamy cinema lens bokeh + subtle backdrop dim so subject pops forward in 3D
+        sigma = max(3.6, W * 0.0075)
+        small = cv2.GaussianBlur(cv2.resize(f, (W // 3, H // 3), interpolation=cv2.INTER_AREA), (0, 0), sigma)
+        bokeh_bg = cv2.resize(small, (W, H), interpolation=cv2.INTER_CUBIC).astype(np.float32) * 0.86
+        out = bokeh_bg * (1 - mask) + np.clip(f.astype(np.float32) * 1.03, 0, 255) * mask
     elif kind == "outline":
-        hard = (mask[..., 0] > 0.5).astype(np.uint8)
-        ring = cv2.dilate(hard, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))) - hard
-        out = f * (mask + (1 - mask) * 0.55)
-        out = np.where(ring[..., None] > 0, 245.0, out)
+        hard = (mask[..., 0] > 0.50).astype(np.uint8)
+        ksz = max(13, int(W * 0.024) | 1)
+        ring = cv2.dilate(hard, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ksz, ksz))) - hard
+        ring_soft = np.clip(cv2.GaussianBlur(ring.astype(np.float32), (0, 0), 1.3) * 1.25, 0.0, 1.0)[..., None]
+        out = f * (mask + (1 - mask) * 0.52)
+        out = out * (1 - ring_soft) + 250.0 * ring_soft
     else:
         out = f.astype(np.float32)
-        for n, (old, om) in enumerate(past[::-5][1:3]):
-            a = om * (1 - mask) * (0.45 - 0.18 * n)
+        for n, (old, om) in enumerate(past[::-4][1:3]):
+            a = om * (1 - mask) * (0.48 - 0.16 * n)
             out = out * (1 - a) + old * a
     return np.clip(f * (1 - k) + out * k, 0, 255).astype(np.uint8)
 
 
-def sparkles(f: np.ndarray, e: dict[str, Any], t: float) -> np.ndarray:
+def sparkles(f: np.ndarray, e: dict[str, Any], t: float, mask: Optional[np.ndarray] = None) -> np.ndarray:
     H, W = f.shape[:2]
     rng = np.random.default_rng(int(e["start"] * 100))
     layer = np.zeros_like(f)
@@ -311,15 +384,18 @@ def sparkles(f: np.ndarray, e: dict[str, Any], t: float) -> np.ndarray:
     n = 0
     while n < 14:
         x, y, ph = rng.random(3)
-        if x0 - 0.06 < x < x1 + 0.06 and y0 - 0.05 < y < y1 + 0.05:
+        if x0 - 0.08 < x < x1 + 0.08 and y0 - 0.06 < y < y1 + 0.12:
             continue
         n += 1
-        r = int(W * 0.022 * max(0, math.sin((t - e["start"]) * 5 + ph * 6.3)))
+        r = int(W * 0.020 * max(0, math.sin((t - e["start"]) * 5 + ph * 6.3)))
         if r > 2:
             c = (int(x * W), int(y * H))
             for ax in ((r, max(1, r // 7)), (max(1, r // 7), r)):
                 cv2.ellipse(layer, c, ax, 0, 0, 360, (215, 240, 255), -1, cv2.LINE_AA)
-    return cv2.add(f, cv2.add(layer, cv2.GaussianBlur(layer, (0, 0), 6)))
+    glow = cv2.add(layer, cv2.GaussianBlur(layer, (0, 0), 6))
+    if mask is not None:
+        glow = (glow.astype(np.float32) * (1.0 - 0.92 * mask)).astype(np.uint8)
+    return cv2.add(f, glow)
 
 
 def panels(f: np.ndarray, e: dict[str, Any], t: float, face: tuple[float, float]) -> np.ndarray:
@@ -345,12 +421,97 @@ def panels(f: np.ndarray, e: dict[str, Any], t: float, face: tuple[float, float]
     return out
 
 
+def ref_lab_accent(f: np.ndarray, mask: Optional[np.ndarray], e: dict[str, Any], t: float) -> np.ndarray:
+    """Render Reference Lab learned transitions (`ref_mask`, `ref_curve`, `ref_wipe`, `ref_cutout`) at full resolution."""
+    H, W = f.shape[:2]
+    dur = max(0.05, float(e["end"]) - float(e["start"]))
+    u = min(1.0, max(0.0, (t - float(e["start"])) / dur))
+    kind = e["type"]
+    anchor = e.get("anchor", [0.5, 0.30])
+    if kind == "ref_curve" and e.get("keys"):
+        keys = np.asarray(e["keys"], dtype=np.float32)
+        if keys.ndim == 2 and len(keys) >= 2 and keys.shape[1] >= 6:
+            pos = u * (len(keys) - 1)
+            left = min(int(pos), len(keys) - 2)
+            vec = keys[left] + (keys[left + 1] - keys[left]) * (pos - left)
+            # Smooth bell envelope so the frame enters and exits at 1:1 native sharpness
+            weight = math.sin(math.pi * u) ** 0.85
+            zm, angle, sx, sy, light_d, sat_d = [float(v) * weight for v in vec[:6]]
+            out = f
+            if max(abs(zm), abs(angle), abs(sx), abs(sy)) > 0.0005:
+                rad = math.radians(angle)
+                cover = math.cos(rad) + abs(math.sin(rad)) * max(W / H, H / W)
+                max_cap = 1.09 if W <= 768 else 1.16
+                scale = min(max_cap, max(1.0, cover * math.exp(max(0.0, zm * 0.55))))
+                mat = cv2.getRotationMatrix2D((W / 2.0, H / 2.0), angle * 0.75, scale)
+                max_shift = max(0.0, (scale - 1.0) * 0.42)
+                dx = float(np.clip(sx, -max_shift, max_shift)) * W
+                dy = float(np.clip(sy, -max_shift, max_shift)) * H
+                mat[:, 2] += [dx, dy]
+                out = cv2.warpAffine(f, mat, (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT_101)
+            if abs(sat_d) > 0.005:
+                mono = cv2.cvtColor(cv2.cvtColor(out, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+                out = cv2.addWeighted(out, 1.0 + sat_d * 0.55, mono, -sat_d * 0.55, 0)
+            if abs(light_d) > 0.003:
+                out = cv2.addWeighted(out, 1.0, out, 0.0, light_d * 110.0)
+            return out
+    elif kind == "ref_mask" and e.get("arrival"):
+        grid = e.get("_grid_cache")
+        if grid is None or grid.shape != (H, W):
+            arr = np.asarray(e["arrival"], dtype=np.float32)
+            grid = cv2.resize(arr, (W, H), interpolation=cv2.INTER_CUBIC)
+            e["_grid_cache"] = grid
+        delta = ease(u) - (0.05 + 0.88 * np.clip(grid, 0.0, 1.0))
+        alpha = np.clip(0.5 + delta * 11.0, 0.0, 1.0)[..., None]
+        edge_glow = np.exp(-((delta / 0.055) ** 2))[..., None] * 0.45
+        silver = cv2.cvtColor(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+        styled = cv2.addWeighted(silver, 0.72, zoom(f, 1.045, anchor[0], anchor[1]), 0.28, 8)
+        blended = styled.astype(np.float32) * (1.0 - alpha) + f.astype(np.float32) * alpha
+        blended = blended + edge_glow * np.float32([235, 245, 255]) * (1.0 - u * 0.4)
+        return np.clip(blended, 0, 255).astype(np.uint8)
+    elif kind == "ref_wipe":
+        direction = int(e.get("direction", 1)) or 1
+        p = ease(u)
+        x = int(round(W * (p if direction > 0 else 1.0 - p)))
+        silver = cv2.cvtColor(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+        alt = cv2.addWeighted(silver, 0.65, zoom(f, 1.04, anchor[0], anchor[1]), 0.35, 6)
+        out = alt.copy()
+        if direction > 0:
+            out[:, :x] = f[:, :x]
+        else:
+            out[:, x:] = f[:, x:]
+        if 2 < x < W - 2:
+            cv2.line(out, (x, 0), (x, H), (252, 252, 255), max(3, int(W * 0.012)), cv2.LINE_AA)
+        return out
+    elif kind == "ref_cutout" and mask is not None:
+        sub_kind = str(e.get("motion", "rise"))
+        direction = int(e.get("direction", 1)) or 1
+        rem = (1.0 - ease(min(1.0, u / 0.78))) ** 2
+        if rem < 0.002:
+            return f
+        dx = int(round(direction * W * 0.38 * rem)) if sub_kind == "slide" else 0
+        dy = int(round(H * 0.36 * rem * (-1 if sub_kind == "drop" else 1))) if sub_kind in ("rise", "drop") else 0
+        bg_soft = cv2.GaussianBlur(cv2.resize(f, (W // 3, H // 3), interpolation=cv2.INTER_AREA), (0, 0), 3.0)
+        base = cv2.addWeighted(cv2.resize(bg_soft, (W, H), interpolation=cv2.INTER_CUBIC), 0.75, f, 0.25, 0).astype(np.float32)
+        mat = np.float32([[1.0, 0.0, float(dx)], [0.0, 1.0, float(dy)]])
+        subj = cv2.warpAffine(f, mat, (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
+        m_shift = cv2.warpAffine(mask[..., 0], mat, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)[..., None]
+        hard = (m_shift[..., 0] > 0.48).astype(np.uint8)
+        ring = (cv2.dilate(hard, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))) - hard)[..., None].astype(np.float32)
+        comp = base * (1.0 - ring * 0.85) + 252.0 * (ring * 0.85)
+        comp = comp * (1.0 - m_shift) + subj * m_shift
+        settle = ease(max(0.0, (u - 0.72) / 0.28))
+        return np.clip(comp * (1.0 - settle) + f.astype(np.float32) * settle, 0, 255).astype(np.uint8)
+    return f
+
+
 def render_plan(
     src: str,
     plan: dict[str, Any],
     out: str,
     mattes_cache: Optional[str] = None,
     *,
+    mattes_obj: Optional[Mattes] = None,
     allow_preview: bool = False,
     mirror_horizontal: bool = False,
     hook_text: str = "",
@@ -371,8 +532,74 @@ def render_plan(
     ev = plan["events"]
     cuts = plan.get("cuts", [])
     of = lambda kind: [e for e in ev if e["type"] == kind]
+
+    # Identify ONLY frames needed by non-sequential time-remap windows or polaroid snapshots (100% lossless, zero JPEG loss)
+    approx_frames = max(1, int(cap.get(7) or 0))
+    need_bank: set[int] = set()
+    time_spans: list[tuple[int, int]] = []
+    for e in ev:
+        if e["type"] in moves.TIME:
+            i0 = max(0, int(math.floor(float(e["start"]) * fps)) - 1)
+            i1 = int(math.ceil(float(e["end"]) * fps)) + 2
+            time_spans.append((i0, i1))
+            need_bank.update(range(i0, i1 + 1))
+        elif e["type"] == "polaroid" and "snap" in e:
+            need_bank.add(max(0, int(float(e["snap"]) * fps)))
+
+    def _norm_frame(raw_in: np.ndarray) -> np.ndarray:
+        if raw_in.shape[1] != W or raw_in.shape[0] != H:
+            raw_in = cv2.resize(raw_in, (W, H), interpolation=cv2.INTER_LANCZOS4)
+        if mirror_horizontal:
+            raw_in = cv2.flip(raw_in, 1)
+        return raw_in
+
+    bank: dict[int, np.ndarray] = {}
+    total_frames = 0
+    if need_bank:
+        try:
+            idx_scan = 0
+            while True:
+                ok, raw_in = cap.read()
+                if not ok:
+                    break
+                if idx_scan in need_bank:
+                    bank[idx_scan] = _norm_frame(raw_in)
+                idx_scan += 1
+            total_frames = idx_scan
+        finally:
+            cap.release()
+        if total_frames == 0:
+            raise RuntimeError(f"No readable frames in video: {src}")
+        cap = cv2.VideoCapture(src)
+        if not cap.isOpened():
+            raise RuntimeError(f"Could not reopen video: {src}")
+    else:
+        total_frames = approx_frames
+
     grade = Grade(W, H, plan.get("grade", {}))
-    mattes = Mattes(mattes_cache)
+    mattes = mattes_obj if mattes_obj is not None else Mattes(mattes_cache)
+
+    draw_hook_fn = None
+    draw_cta_fn = None
+    if (render_hook_banner and hook_text) or subscribe_cta:
+        backend_root = str(Path(HERE).resolve().parents[2])
+        if backend_root not in sys.path:
+            sys.path.insert(0, backend_root)
+        from app.services.fx_renderer import _draw_hook_banner, _draw_subscribe_cta
+
+        draw_hook_fn = _draw_hook_banner
+        draw_cta_fn = _draw_subscribe_cta
+
+    plug: dict[str, tuple[Any, list[str], dict[str, Any]]] = {}
+    history: list[np.ndarray] = []
+    for e in of("plugin"):
+        card_path = Path(plugins.paths(e["id"])[0])
+        card = json.loads(card_path.read_text(encoding="utf-8"))
+        plug[e["id"]] = (
+            plugins.load_render(e["id"], require_approval=not (allow_preview and e.get("preview"))),
+            list(card.get("needs") or []),
+            dict(card.get("params") or {}),
+        )
 
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     stderr_tmp = tempfile.TemporaryFile()
@@ -398,12 +625,22 @@ def render_plan(
             "0:v:0",
             "-map",
             "1:a:0?",
+            "-sws_flags",
+            "lanczos+accurate_rnd+full_chroma_int+full_chroma_inp",
             "-c:v",
             "libx264",
             "-preset",
             "medium",
             "-crf",
-            "18",
+            "14",
+            "-profile:v",
+            "high",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            "-colorspace",
+            "bt709",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -415,44 +652,44 @@ def render_plan(
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=stderr_tmp,
-        **no_window_kwargs(),
+        **_WIN_FLAGS,
     )
-
-    from app.services.fx_renderer import _draw_hook_banner, _draw_subscribe_cta
-
-    plug: dict[str, tuple[Any, list[str], dict[str, Any]]] = {}
-    history: list[np.ndarray] = []
-    for e in of("plugin"):
-        card_path = Path(plugins.paths(e["id"])[0])
-        card = json.loads(card_path.read_text(encoding="utf-8"))
-        plug[e["id"]] = (
-            plugins.load_render(e["id"], require_approval=not (allow_preview and e.get("preview"))),
-            list(card.get("needs") or []),
-            dict(card.get("params") or {}),
-        )
 
     i = 0
     snaps: dict[int, np.ndarray] = {}
     past: list[tuple[np.ndarray, np.ndarray]] = []
-    total = (cap.get(7) or 1) / fps
+    held: Optional[np.ndarray] = None
+    total = max(1, total_frames) / fps
+    opening_face_top = plan.get("opening_face_top")
+    snap_indices = {max(0, int(float(e["snap"]) * fps)) for e in of("polaroid") if "snap" in e}
     try:
         while True:
-            ok, raw = cap.read()
+            ok, seq_in = cap.read()
             if not ok:
                 break
-            if raw.shape[1] != W or raw.shape[0] != H:
-                raw = cv2.resize(raw, (W, H), interpolation=cv2.INTER_AREA)
-            if mirror_horizontal:
-                raw = cv2.flip(raw, 1)
+            seq_raw = bank.get(i)
+            if seq_raw is None:
+                seq_raw = _norm_frame(seq_in)
+            max_valid = (total_frames - 1) if total_frames > 0 else i
+            j = min(max_valid, max(0, moves.source_index(ev, i, fps)))
+            raw = seq_raw if j == i else bank.get(j, seq_raw)
+            # Free lossless time-window frames once their window has completely passed
+            if bank and time_spans:
+                for s0, s1 in time_spans:
+                    if i == s1 + 1:
+                        for dead_k in range(s0, s1 + 1):
+                            if dead_k not in snap_indices and not any(a0 <= dead_k <= a1 for a0, a1 in time_spans if a1 > i):
+                                bank.pop(dead_k, None)
             t = i / fps
             graded = grade(raw)
             f = graded.copy() if plug else graded
+
             for e in of("behind_text"):
                 if e["start"] <= t < e["end"]:
-                    f = behind_text(f, mattes.get(i, raw, cuts, fps), e, t)
+                    f = behind_text(f, mattes.get(j, raw, cuts, fps), e, t)
             fx = [e for e in ev if e["type"] in ("color_pop", "depth", "outline", "echo") and e["start"] <= t < e["end"]]
             if fx:
-                mask = mattes.get(i, raw, cuts, fps)
+                mask = mattes.get(j, raw, cuts, fps)
                 past = (past + [(f, mask)])[-11:] if fx[0]["type"] == "echo" else []
                 f = person_fx(f, mask, fx[0], t, past)
             for e in of("plugin"):
@@ -460,14 +697,17 @@ def render_plan(
                     render_fn, needs, params = plug[e["id"]]
                     face = e.get("face")
                     if "face" in needs and face is None:
-                        from .faces import face as read_face
+                        try:
+                            from .faces import face as read_face
+                        except ImportError:
+                            from faces import face as read_face  # type: ignore[no-redef]
 
                         r = read_face(cv2.resize(raw, (540, int(540 * H / W))))
                         face = r and r["box"]
                     beat = max([math.exp(-(t - b) / 0.15) for b in plan.get("beats", []) if t >= b], default=0.0)
                     dur_ev = max(0.01, float(e["end"]) - float(e["start"]))
                     ctx = {
-                        "mask": mattes.get(i, raw, cuts, fps) if "mask" in needs else None,
+                        "mask": mattes.get(j, raw, cuts, fps) if "mask" in needs else None,
                         "face": face,
                         "t": t - e["start"],
                         "dur": dur_ev,
@@ -478,39 +718,76 @@ def render_plan(
                     f = plugins.apply(render_fn, f, (t - e["start"]) / dur_ev, ctx)
             if plug:
                 history = (history + [graded])[-12:]
+            for e in ev:
+                if e["type"] in moves.LOOKS and e["start"] <= t < e["end"]:
+                    mask = mattes.get(j, raw, cuts, fps) if e["type"] in moves.NEEDS_MASK else None
+                    f = moves.apply(f, mask, e, t)
+            for e in ev:
+                if e["type"] in ("ref_mask", "ref_curve", "ref_wipe", "ref_cutout") and e["start"] <= t < e["end"]:
+                    r_mask = mattes.get(j, raw, cuts, fps) if e["type"] == "ref_cutout" else None
+                    f = ref_lab_accent(f, r_mask, e, t)
             for e in of("panels"):
                 if e["start"] <= t < e["end"]:
                     f = panels(f, e, t, tuple(e.get("anchor", (0.5, 0.3))))  # type: ignore[arg-type]
-            z, anchor = 1.0, (0.5, 0.3)
+
+            z, anchor = 1.0, (0.5, 0.28)
             for e in of("push"):
                 if e["start"] <= t < e["end"]:
-                    z *= 1 + e.get("amount", 0.08) * math.sin(math.pi / 2 * (t - e["start"]) / max(0.01, e["end"] - e["start"]))
+                    u_cam = (t - e["start"]) / max(0.01, e["end"] - e["start"])
+                    if e.get("breathe"):
+                        # Smooth zero-jump bell curve inside an uncut shot (1.0 -> 1+amt -> 1.0)
+                        z *= 1 + e.get("amount", 0.06) * math.sin(math.pi * u_cam) ** 1.15
+                    else:
+                        # Shot-spanning push ending cleanly right on a scene cut or video end
+                        z *= 1 + e.get("amount", 0.065) * (0.5 - 0.5 * math.cos(math.pi * u_cam))
                     anchor = tuple(e.get("anchor", anchor))  # type: ignore[assignment]
             for e in of("pull"):
                 if e["start"] <= t < e["end"]:
-                    z *= 1 + e.get("amount", 0.08) * (1 - ease((t - e["start"]) / max(0.01, e["end"] - e["start"])))
+                    u_cam = (t - e["start"]) / max(0.01, e["end"] - e["start"])
+                    # Smooth S-curve pull starting only at t=0 or on an actual scene cut
+                    z *= 1 + e.get("amount", 0.065) * (0.5 + 0.5 * math.cos(math.pi * u_cam))
                     anchor = tuple(e.get("anchor", anchor))  # type: ignore[assignment]
             for e in of("punch"):
-                if 0 <= t - e["at"] < 0.5:
-                    z *= 1 + e.get("amount", 0.06) * math.exp(-(t - e["at"]) / 0.13)
-            dx, blur, flash = 0.0, 0, 0.0
+                dt_p = t - e["at"]
+                if 0 <= dt_p < 0.42:
+                    # Smooth attack + decay (0 at dt=0 -> peak at ~0.06s -> 0 at 0.42s, zero hard 1-frame snap)
+                    env = math.sin(math.pi * min(1.0, dt_p / 0.12)) if dt_p < 0.12 else math.cos(math.pi / 2 * (dt_p - 0.12) / 0.30) ** 2
+                    z *= 1 + e.get("amount", 0.038) * max(0.0, env)
+
+            dx, blur, flash, spin = 0.0, 0, 0.0, 0.0
+            through: Optional[float] = None
             for e in of("transition"):
                 d = t - e["at"]
-                if abs(d) < 0.2:
+                if abs(d) < (0.25 if e.get("style") == "through" else 0.2):
                     p = 1 - abs(d) / 0.2
                     if e.get("style") == "whip":
-                        dx += (-1 if d < 0 else 1) * W * 0.10 * p * p
-                        blur = max(blur, int(W * 0.11 * p * p))
-                        z *= 1 + 0.06 * p
+                        dx += (-1 if d < 0 else 1) * W * 0.08 * p * p
+                        blur = max(blur, int(W * 0.08 * p * p))
+                        z *= 1 + 0.05 * p
+                    elif e.get("style") == "through":
+                        through = d
+                    elif e.get("style") == "spin":
+                        spin = (-1 if d < 0 else 1) * 18 * p ** 3
+                        z *= 1 + 0.24 * p * p
                     elif e.get("style") == "zoom":
-                        z *= 1 + 0.22 * p ** 3
-                        flash = max(flash, 0.22 * p * p)
+                        z *= 1 + 0.18 * p ** 3
+                        flash = max(flash, 0.18 * p * p)
                     else:
-                        flash = max(flash, 0.75 * p ** 3)
+                        flash = max(flash, 0.42 * p ** 3)
             if z != 1 or dx:
                 f = zoom(f, z, anchor[0], anchor[1], dx)
+            if through is None:
+                held = f
+            elif through < 0:
+                held = f
+                f = moves.zoom_through(f, None, through, anchor)
+            else:
+                f = moves.zoom_through(f, held, through, anchor)
+            if spin:
+                f = cv2.warpAffine(f, cv2.getRotationMatrix2D((W / 2, H / 2), spin, 1), (W, H), borderMode=cv2.BORDER_REFLECT)
             if blur > 2:
                 f = cv2.blur(f, (blur, 1))
+
             for e in of("leak"):
                 if e["start"] <= t < e["end"]:
                     u = (t - e["start"]) / max(0.01, e["end"] - e["start"])
@@ -520,26 +797,20 @@ def render_plan(
                     if n not in snaps:
                         pick = raw
                         if "snap" in e:
-                            c2 = cv2.VideoCapture(src)
-                            c2.set(cv2.CAP_PROP_POS_FRAMES, int(e["snap"] * fps))
-                            ok2, got = c2.read()
-                            c2.release()
-                            if ok2 and got is not None:
-                                if got.shape[1] != W or got.shape[0] != H:
-                                    got = cv2.resize(got, (W, H), interpolation=cv2.INTER_AREA)
-                                if mirror_horizontal:
-                                    got = cv2.flip(got, 1)
-                                pick = got
+                            sj = max(0, int(e["snap"] * fps))
+                            pick = bank.get(sj, raw)
                         snaps[n] = grade(pick)
                     f = polaroid(snaps[n], f, e, t)
             for e in of("sparkles"):
                 if e["start"] <= t < e["end"]:
-                    f = sparkles(f, e, t)
+                    f = sparkles(f, e, t, mattes.get(j, raw, cuts, fps))
             for e in of("reveal"):
                 if e["start"] <= t < e["end"]:
                     g = cv2.cvtColor(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
                     edge = ease((t - e["start"]) / max(0.01, e["end"] - e["start"])) * 1.3 - 0.15
-                    m = np.clip((edge - (np.arange(W)[None, :] / W * 0.8 + np.arange(H)[:, None] / H * 0.2)) * 10 + 0.5, 0, 1)[..., None]
+                    m = np.clip((edge - (np.arange(W)[None, :] / W * 0.8 + np.arange(H)[:, None] / H * 0.2)) * 10 + 0.5, 0, 1)[
+                        ..., None
+                    ]
                     f = (g * (1 - m) + f * m).astype(np.uint8)
             for e in of("bars"):
                 if e["start"] <= t < e["end"]:
@@ -548,22 +819,20 @@ def render_plan(
                 if e["start"] <= t < e["end"]:
                     f = caption(f, e, t)
             if flash:
-                f = cv2.addWeighted(f, 1 - flash, np.full_like(f, (215, 238, 255)), flash, 0)
-            fade = min(1.0, t / 0.25 + 0.15, (total - t) / 0.35)
-            if fade < 1.0:
-                f = (f * max(0.0, fade)).astype(np.uint8)
+                f = cv2.addWeighted(f, 1 - flash, np.full_like(f, (225, 240, 255)), flash, 0)
 
-            if render_hook_banner and hook_text:
-                f = _draw_hook_banner(f, hook_text, t)
-            if subscribe_cta and total > 1.0 and t >= max(0.0, total - 2.5):
+            if draw_hook_fn is not None and render_hook_banner and hook_text:
+                f = draw_hook_fn(f, hook_text, t, total, opening_face_top)
+            if draw_cta_fn is not None and subscribe_cta and total > 1.0 and t >= max(0.0, total - 2.5):
                 cta_prog = (t - max(0.0, total - 2.5)) / max(0.1, total - max(0.0, total - 2.5))
-                f = _draw_subscribe_cta(f, subscribe_text, cta_prog)
+                f = draw_cta_fn(f, subscribe_text, cta_prog)
 
             assert ff.stdin is not None
             ff.stdin.write(np.ascontiguousarray(f).tobytes())
             i += 1
     finally:
         cap.release()
+        bank.clear()
         if ff.stdin is not None:
             try:
                 ff.stdin.close()
@@ -577,3 +846,34 @@ def render_plan(
     if rc != 0 or i == 0:
         raise RuntimeError(f"edit_engine FFmpeg encode failed (frames={i}): {err[-300:]}")
     return out
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("src")
+    ap.add_argument("plan")
+    ap.add_argument("out")
+    ap.add_argument("--mattes")
+    ap.add_argument("--allow-preview", action="store_true")
+    ap.add_argument("--mirror", action="store_true")
+    ap.add_argument("--hook-text", default="")
+    ap.add_argument("--subscribe-text", default="")
+    a = ap.parse_args()
+    with open(a.plan, "r", encoding="utf-8") as pf:
+        plan = json.load(pf)
+    render_plan(
+        a.src,
+        plan,
+        a.out,
+        a.mattes,
+        allow_preview=a.allow_preview,
+        mirror_horizontal=a.mirror,
+        hook_text=a.hook_text,
+        render_hook_banner=bool(a.hook_text),
+        subscribe_cta=bool(a.subscribe_text),
+        subscribe_text=a.subscribe_text or "Subscribe for more",
+    )
+
+
+if __name__ == "__main__":
+    main()

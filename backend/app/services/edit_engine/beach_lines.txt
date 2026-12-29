@@ -1,0 +1,10 @@
+# one line = one phrase on screen. *word* = key word
+[giant] the sea today
+[hero] feels like *FREEDOM*
+[arc] *wind* in my hair
+[side] salt on my *skin*
+[stack] no plans *no* rush
+[sweep] just me and the *waves*
+[hero] that golden *hour*
+[cards] Sea | Sun | Breeze | Calm
+[hero] stay a little *longer*

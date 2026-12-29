@@ -8,6 +8,7 @@ import {
   ArrowUpDown,
   CheckCircle2,
   ExternalLink,
+  Eye,
   Play,
   RefreshCw,
   ShieldAlert,
@@ -20,11 +21,13 @@ import {
 import {
   API_BASE,
   cancelScheduledItem,
+  creativePreviews,
   getJobs,
   getLibrary,
   getScheduleQueue,
   getSchedulerStatus,
   moveScheduledItem,
+  previewEditLibraryItem,
   rescheduleItem,
   retryScheduledItem,
   runScheduledItemNow,
@@ -41,6 +44,7 @@ import {
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/hooks/use-toast";
+import PreviewPlayer, { type LibraryPreview } from "../library/PreviewPlayer";
 
 type WorkspaceTab = "queues" | "review" | "failed";
 
@@ -61,6 +65,8 @@ export default function SchedulePage() {
   const [activeTab, setActiveTab] = React.useState<WorkspaceTab>("queues");
   const [highlight, setHighlight] = React.useState("");
   const [showSettings, setShowSettings] = React.useState(false);
+  const [schedPreview, setSchedPreview] = React.useState<LibraryPreview | null>(null);
+  const [schedPreviewBusy, setSchedPreviewBusy] = React.useState<string | null>(null);
 
   const [queue, setQueue] = React.useState<ScheduleItem[]>([]);
   const [library, setLibrary] = React.useState<LibraryItem[]>([]);
@@ -570,6 +576,7 @@ export default function SchedulePage() {
                     className="w-full h-8 rounded-lg border border-white/10 bg-slate-900 px-2 text-xs text-white"
                   >
                     <option value="edit_engine">Smart Director (No Gemini)</option>
+                    <option value="kinetic_text">Kinetic Typography (Speech)</option>
                     <option value="auto">Auto (Beat Sync)</option>
                     <option value="auto_director">Auto Director</option>
                     <option value="scrapbook_freeze">Scrapbook Freeze (#1)</option>
@@ -865,8 +872,16 @@ export default function SchedulePage() {
                                 <p className="text-xs font-medium text-white truncate">
                                   {item.title || lib?.title || (item.ig_username && (isYt ? item.ig_username : "@"+item.ig_username.replace(/^@/,""))) || lib?.filename || item.library_item_id}
                                 </p>
-                                <div className="flex items-center gap-1.5 mt-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                                   <StatusBadge status={item.status} />
+                                  {(item.selected_edit || lib?.selected_edit)?.cut_title && (
+                                    <span
+                                      title={(item.selected_edit || lib?.selected_edit)?.cut_summary || ""}
+                                      className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 truncate max-w-[180px]"
+                                    >
+                                      ✓ {(item.selected_edit || lib?.selected_edit)?.cut_title}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -896,6 +911,61 @@ export default function SchedulePage() {
                               >
                                 <ArrowDown className="h-3 w-3" />
                               </button>
+                              {!isYt && lib && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(schedPreviewBusy)}
+                                    onClick={async () => {
+                                      setSchedPreviewBusy(item.id);
+                                      try {
+                                        const res = await previewEditLibraryItem(lib.id);
+                                        const url = res.preview_url + (res.preview_url.includes("?") ? "&" : "?") + "t=" + Date.now();
+                                        setSchedPreview({ item: lib, response: res, url });
+                                      } catch (error) {
+                                        toast({
+                                          title: "Preview failed",
+                                          description: error instanceof Error ? error.message : "Could not render preview.",
+                                          variant: "destructive",
+                                        });
+                                      } finally {
+                                        setSchedPreviewBusy(null);
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-medium text-slate-200 hover:bg-white/20 disabled:opacity-60"
+                                    title="Preview exact scheduled edit"
+                                  >
+                                    <Eye className="h-3 w-3" />
+                                    {schedPreviewBusy === item.id ? "Rendering..." : "Preview"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(schedPreviewBusy)}
+                                    onClick={async () => {
+                                      setSchedPreviewBusy("3-" + item.id);
+                                      try {
+                                        const cuts = await creativePreviews(lib.id, true);
+                                        if (!cuts.length) throw new Error("Could not generate 3 edits.");
+                                        const lockedStyle = (item.selected_edit || lib.selected_edit)?.style;
+                                        const idx = Math.max(0, cuts.findIndex((c) => c.applied_style === lockedStyle));
+                                        setSchedPreview({ item: lib, response: cuts[idx], url: cuts[idx].preview_url, cuts, index: idx });
+                                      } catch (error) {
+                                        toast({
+                                          title: "3 edits failed",
+                                          description: error instanceof Error ? error.message : "Could not render 3 edits.",
+                                          variant: "destructive",
+                                        });
+                                      } finally {
+                                        setSchedPreviewBusy(null);
+                                      }
+                                    }}
+                                    className="rounded-full bg-cyan-300/15 px-2.5 py-1 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-300/25 disabled:opacity-60"
+                                    title="Compare 3 tailored edits and lock one for this scheduled slot"
+                                  >
+                                    {schedPreviewBusy === "3-" + item.id ? "Preparing..." : "3 edits"}
+                                  </button>
+                                </>
+                              )}
                               <button
                                 type="button"
                                 onClick={async () => {
@@ -1193,6 +1263,16 @@ export default function SchedulePage() {
             </div>
           )}
         </section>
+      )}
+
+      {schedPreview && (
+        <PreviewPlayer
+          preview={schedPreview}
+          onClose={() => setSchedPreview(null)}
+          onSelectEdit={() => {
+            void load();
+          }}
+        />
       )}
 
       <ConfirmDialog

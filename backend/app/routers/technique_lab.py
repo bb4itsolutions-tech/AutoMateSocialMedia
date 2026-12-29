@@ -26,11 +26,15 @@ _lock = asyncio.Lock()
 
 def _client() -> Any:
     from google import genai
+    from google.genai import types
 
     keys = get_gemini_keys()
     if not keys:
         raise HTTPException(422, "Turn on Gemini and set GEMINI_API_KEY to learn a reference.")
-    return genai.Client(api_key=keys[0])
+    return genai.Client(
+        api_key=keys[0],
+        http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
+    )
 
 
 learn.client = _client

@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import suppress
 from pathlib import Path
+import re
 import shutil
 from typing import Literal, Optional
 import uuid
@@ -29,10 +30,12 @@ from app.services.safety_filter import review_video_safety
 from app.services.scheduler import (
     _scheduler_lock,
     cancel_scheduled_item,
+    clear_selected_library_edit,
     create_schedule_batch,
     get_scheduler_config,
     get_scheduler_status,
     list_scheduled_items,
+    lock_selected_library_edit,
     move_scheduled_item,
     prepare_item_for_immediate_upload,
     prepare_sched_for_immediate_upload,
@@ -390,7 +393,15 @@ def get_ig_techniques() -> dict:
     }
 
 
-MotionStyle = Literal["auto_director", "luxury_fashion", "orbit_3d", "music_video"]
+MotionStyle = Literal[
+    "edit_engine",
+    "smart_engine",
+    "kinetic_text",
+    "auto_director",
+    "luxury_fashion",
+    "orbit_3d",
+    "music_video",
+]
 
 
 def _creative_item(item_id: str):
@@ -404,24 +415,66 @@ def _creative_item(item_id: str):
 
 @router.get("/{item_id}/creative-previews")
 def saved_creative_previews(item_id: str):
-    from app.services.creative_previews import saved
-    return saved(_creative_item(item_id)) or []
+    from app.services.creative_previews import saved, saved_smart_set
+
+    item = _creative_item(item_id)
+    return saved_smart_set(item) or saved(item) or []
 
 
 @router.post("/{item_id}/creative-previews")
-def make_creative_previews(item_id: str):
-    from app.services.creative_previews import render_set
-    return render_set(_creative_item(item_id))
+async def make_creative_previews(item_id: str):
+    from app.services.creative_previews import render_smart_set
+
+    item = _creative_item(item_id)
+    return await asyncio.to_thread(render_smart_set, item)
 
 
 @router.get("/{item_id}/creative-previews/{cut}")
-def stream_creative_preview(item_id: str, cut: Literal["cinema", "cover", "pulse"], v: str):
-    from app.services.creative_previews import directory
-    root = directory(_creative_item(item_id))
-    path = root / f"{cut}.mp4"
-    if root.name != v or not (root / "cuts.json").is_file() or not path.is_file():
-        raise HTTPException(status_code=404, detail="This comparison has expired. Render it again.")
-    return FileResponse(str(path), media_type="video/mp4")
+def stream_creative_preview(item_id: str, cut: str, v: str):
+    from app.services.creative_previews import directory, smart_directory
+
+    if not re.fullmatch(r"[a-z0-9_-]{2,48}", cut):
+        raise HTTPException(status_code=404, detail="Unknown cut.")
+    item = _creative_item(item_id)
+    for root in (smart_directory(item), directory(item)):
+        path = root / f"{cut}.mp4"
+        if root.name == v and (root / "cuts.json").is_file() and path.is_file():
+            return FileResponse(str(path), media_type="video/mp4")
+    raise HTTPException(status_code=404, detail="This comparison has expired. Render it again.")
+
+
+class SelectEditRequest(BaseModel):
+    source: Literal["creative", "preview"] = "creative"
+    style: str
+    cut_title: str = ""
+    cut_summary: str = ""
+
+
+@router.post("/{item_id}/select-edit")
+async def select_library_edit(item_id: str, payload: SelectEditRequest) -> dict:
+    """Lock a chosen `3 edits` cut or `Preview` so Scheduled & Studio uploads use that exact edit."""
+    try:
+        return await asyncio.to_thread(
+            lock_selected_library_edit,
+            item_id,
+            source=payload.source,
+            style=payload.style,
+            cut_title=payload.cut_title,
+            cut_summary=payload.cut_summary,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/{item_id}/select-edit")
+def unselect_library_edit(item_id: str) -> dict:
+    """Clear a locked edit and return the video to automatic Smart Director editing."""
+    try:
+        return clear_selected_library_edit(item_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/{item_id}/preview-edit")
@@ -438,6 +491,10 @@ async def create_preview_edit(item_id: str, style: Optional[MotionStyle] = None,
         "item_id": item_id,
         "preview_url": f"/api/library/{item_id}/preview-video" + (f"?style={style}" if style else ""),
         "technique": res.get("technique"),
+        "cut_title": res.get("cut_title"),
+        "cut_summary": res.get("cut_summary"),
+        "lab_applied": res.get("lab_applied"),
+        "selected_for_schedule": bool(res.get("selected_for_schedule")),
         "palette": res.get("palette"),
         "badge_text": res.get("badge_text"),
         "adds_duration_sec": res.get("adds_duration_sec"),
